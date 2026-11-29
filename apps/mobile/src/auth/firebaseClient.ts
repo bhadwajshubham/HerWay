@@ -7,7 +7,6 @@ import {
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
   updateProfile,
-  type ConfirmationResult,
   type UserCredential
 } from 'firebase/auth';
 import { getFirebaseAuth, isFirebaseConfigured } from '../firebase/client';
@@ -231,8 +230,14 @@ export function createFirebaseOtpProvider(recaptchaContainerId?: string): PhoneO
 
       if (Platform.OS !== 'web') {
         const nativeAuthModule = await import('@react-native-firebase/auth');
-        const nativeAuth = nativeAuthModule.default();
-        const confirmation = await nativeAuth.signInWithPhoneNumber(phoneE164);
+        const rnfbAuth =
+          typeof nativeAuthModule.getAuth === 'function'
+            ? nativeAuthModule.getAuth()
+            : (nativeAuthModule as unknown as { default?: () => ReturnType<typeof nativeAuthModule.getAuth> }).default?.();
+        if (!rnfbAuth) {
+          throw new FirebaseOtpUnavailableError();
+        }
+        const confirmation = await nativeAuthModule.signInWithPhoneNumber(rnfbAuth, phoneE164);
         return {
           async confirm(code: string) {
             const cred = await confirmation.confirm(code);

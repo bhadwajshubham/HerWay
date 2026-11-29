@@ -8,3 +8,6 @@ coverage/
 .vercel
 .turbo/
 
+
+*.jks
+
