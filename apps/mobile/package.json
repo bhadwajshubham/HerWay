@@ -15,7 +15,8 @@
     "eas:build:android:production": "eas build --platform android --profile production",
     "lint": "eslint app src --max-warnings=0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eas-build-post-install": "pnpm --filter @herway/shared build"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "0.4.2",
