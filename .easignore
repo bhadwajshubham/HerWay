@@ -1,0 +1,13 @@
+node_modules/
+**/node_modules/
+.git/
+**/.expo/
+**/dist/
+**/.vercel/
+**/.turbo/
+**/coverage/
+**/*.jks
+**/*.apk
+**/*.aab
+**/*.log
+!apps/mobile/firebase/google-services.json
