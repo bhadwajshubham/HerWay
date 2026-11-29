@@ -12,8 +12,7 @@
       },
       "env": {
         "APP_MODE": "pilot",
-        "APP_VARIANT": "rider",
-        "NODE_ENV": "production"
+        "APP_VARIANT": "rider"
       }
     },
     "production": {
@@ -23,8 +22,7 @@
       },
       "env": {
         "APP_MODE": "live",
-        "APP_VARIANT": "rider",
-        "NODE_ENV": "production"
+        "APP_VARIANT": "rider"
       }
     }
   },
