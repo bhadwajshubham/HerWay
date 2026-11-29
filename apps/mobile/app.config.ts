@@ -26,7 +26,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     name: variant === 'driver' ? 'HerWay Captain' : 'HerWay',
     slug: variant === 'driver' ? 'herway-captain' : 'herway',
     scheme: variant === 'driver' ? 'herway-driver' : 'herway',
-    plugins: config.plugins ?? ['expo-router'],
+    plugins: [
+      ...(config.plugins ?? ['expo-router']),
+      '@react-native-google-signin/google-signin',
+      '@react-native-firebase/app',
+      '@react-native-firebase/auth'
+    ],
     android: {
       package: variant === 'driver' ? 'com.herway.herWay.captain' : 'com.herway.her_way',
       ...(hasAndroidGoogleServices ? { googleServicesFile: androidGoogleServices } : {}),
@@ -56,6 +61,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         process.env.FIREBASE_WEB_AUTH_DOMAIN ?? 'herway-app-f6e0f.firebaseapp.com',
       firebaseProjectId: process.env.FIREBASE_PROJECT_ID ?? 'herway-app-f6e0f',
       firebaseAppId: process.env.FIREBASE_APP_ID ?? '1:399711586983:web:458cd8b8c59378e45da982',
+      firebaseWebClientId: process.env.FIREBASE_WEB_CLIENT_ID ?? '399711586983-oq4u3t3hfvi6pd6vmii441ff877u75og.apps.googleusercontent.com',
       apiUrl: resolvedApiUrl,
       eas: {
         projectId: process.env.EAS_PROJECT_ID ?? EAS_PROJECT_ID

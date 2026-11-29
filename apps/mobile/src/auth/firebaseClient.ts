@@ -1,6 +1,9 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider as WebGoogleAuthProvider,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
   updateProfile,
@@ -9,8 +12,12 @@ import {
 } from 'firebase/auth';
 import { getFirebaseAuth, isFirebaseConfigured } from '../firebase/client';
 
+export interface PhoneOtpSession {
+  confirm(code: string): Promise<{ user: { getIdToken(): Promise<string> } }>;
+}
+
 export interface PhoneOtpProvider {
-  sendOtp(phoneE164: string): Promise<ConfirmationResult | null>;
+  sendOtp(phoneE164: string): Promise<PhoneOtpSession | null>;
 }
 
 export interface GoogleAuthProvider {
@@ -44,7 +51,8 @@ export function classifyFirebaseAuthError(error: unknown): FirebaseAuthFailureKi
   if (
     code.includes('network') ||
     code === 'auth/network-request-failed' ||
-    code === 'auth/timeout'
+    code === 'auth/timeout' ||
+    code === 'auth/too-many-requests'
   ) {
     return 'network';
   }
@@ -60,7 +68,9 @@ export function classifyFirebaseAuthError(error: unknown): FirebaseAuthFailureKi
     code === 'auth/popup-closed-by-user' ||
     code === 'auth/cancelled-popup-request' ||
     code === 'auth/user-cancelled' ||
-    code === 'auth/unauthorized-domain'
+    code === 'auth/unauthorized-domain' ||
+    code === 'SIGN_IN_CANCELLED' ||
+    code === '-5'
   ) {
     return 'denied';
   }
@@ -96,7 +106,7 @@ export function firebaseAuthFailureMessage(kind: FirebaseAuthFailureKind): strin
     case 'expired':
       return 'The code is invalid or expired. Request a new code.';
     case 'network':
-      return 'Network error. Check your connection and retry.';
+      return 'Network error or rate limit reached. Check connection and retry.';
     case 'invalid':
       return 'Check your credentials or phone number and try again.';
     default:
@@ -121,7 +131,7 @@ export function firebaseAuthErrorDetail(error: unknown): string {
     case 'auth/user-not-found':
       return 'Incorrect email or password. Try again or create a new account.';
     case 'auth/operation-not-allowed':
-      return 'Enable Email/Password sign-in in Firebase Console -> Authentication -> Sign-in method.';
+      return 'Enable this provider in Firebase Console -> Authentication -> Sign-in method.';
     default:
       return firebaseAuthFailureMessage(classifyFirebaseAuthError(error));
   }
@@ -155,35 +165,55 @@ export async function createEmailAccount(
   return credential;
 }
 
+function resolveWebClientId(): string | undefined {
+  const extra = Constants.expoConfig?.extra as { firebaseWebClientId?: string } | undefined;
+  const id = extra?.firebaseWebClientId?.trim();
+  if (!id || id.startsWith('<YOUR_')) return undefined;
+  return id;
+}
+
 export function createFirebaseGoogleProvider(): GoogleAuthProvider {
   return {
     async signIn(): Promise<{ user: { getIdToken(): Promise<string> } }> {
-      if (Platform.OS !== 'web' || typeof window === 'undefined') {
-        throw new FirebaseOtpUnavailableError('Use Email sign-in on mobile devices.');
-      }
       if (!isFirebaseConfigured()) {
         throw new FirebaseOtpUnavailableError();
       }
       const auth = getFirebaseAuth();
-      const {
-        GoogleAuthProvider,
-        signInWithPopup,
-        signInWithRedirect,
-        getRedirectResult
-      } = await import('firebase/auth');
+
+      if (Platform.OS !== 'web') {
+        const { GoogleSignin } = await import('@react-native-google-signin/google-signin');
+        const webClientId = resolveWebClientId();
+        GoogleSignin.configure(webClientId ? { webClientId } : undefined);
+        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+        const signInResponse = await GoogleSignin.signIn();
+        const idToken = signInResponse.data?.idToken;
+        if (!idToken) {
+          throw Object.assign(new Error('Google sign-in did not return an ID token'), {
+            code: 'auth/user-cancelled'
+          });
+        }
+        return signInWithCredential(auth, WebGoogleAuthProvider.credential(idToken));
+      }
+
+      if (typeof window === 'undefined') {
+        throw new FirebaseOtpUnavailableError();
+      }
+      const { signInWithPopup, signInWithRedirect, getRedirectResult } = await import(
+        'firebase/auth'
+      );
 
       const redirectResult = await getRedirectResult(auth);
       if (redirectResult) return redirectResult;
 
       try {
-        return await signInWithPopup(auth, new GoogleAuthProvider());
+        return await signInWithPopup(auth, new WebGoogleAuthProvider());
       } catch (error) {
         const code =
           typeof (error as { code?: unknown }).code === 'string'
             ? (error as { code: string }).code
             : '';
         if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
-          await signInWithRedirect(auth, new GoogleAuthProvider());
+          await signInWithRedirect(auth, new WebGoogleAuthProvider());
           throw new Error('Google sign-in redirect started');
         }
         throw error;
@@ -194,11 +224,34 @@ export function createFirebaseGoogleProvider(): GoogleAuthProvider {
 
 export function createFirebaseOtpProvider(recaptchaContainerId?: string): PhoneOtpProvider {
   return {
-    async sendOtp(phoneE164: string): Promise<ConfirmationResult | null> {
-      if (Platform.OS !== 'web' || typeof window === 'undefined' || !recaptchaContainerId) {
-        throw new FirebaseOtpUnavailableError('Use Email sign-in on mobile devices.');
-      }
+    async sendOtp(phoneE164: string): Promise<PhoneOtpSession | null> {
       if (!isFirebaseConfigured()) {
+        throw new FirebaseOtpUnavailableError();
+      }
+
+      if (Platform.OS !== 'web') {
+        const nativeAuthModule = await import('@react-native-firebase/auth');
+        const nativeAuth = nativeAuthModule.default();
+        const confirmation = await nativeAuth.signInWithPhoneNumber(phoneE164);
+        return {
+          async confirm(code: string) {
+            const cred = await confirmation.confirm(code);
+            if (!cred?.user) {
+              throw Object.assign(new Error('Phone code verification failed'), {
+                code: 'auth/invalid-verification-code'
+              });
+            }
+            const idToken = await cred.user.getIdToken();
+            return {
+              user: {
+                getIdToken: async () => idToken
+              }
+            };
+          }
+        };
+      }
+
+      if (typeof window === 'undefined' || !recaptchaContainerId) {
         throw new FirebaseOtpUnavailableError();
       }
       const auth = getFirebaseAuth();

@@ -68,11 +68,8 @@ export default function AuthScreen() {
   };
 
   const completeSession = async (idToken: string): Promise<void> => {
-    await saveFirebaseIdToken(idToken);
-    await verifyWithApiBestEffort(idToken);
-    setIsErrorStatus(false);
-    setStatus('Signed in securely.');
     router.replace('/');
+    void saveFirebaseIdToken(idToken).then(() => verifyWithApiBestEffort(idToken));
   };
 
   const submitEmailAuth = async () => {
@@ -313,7 +310,7 @@ export default function AuthScreen() {
             <ArrowRight size={18} color={theme.color.textOnAccent} strokeWidth={2.2} />
           </SpringPressable>
 
-          {Platform.OS === 'web' ? (
+          {true ? (
             <>
               <View style={styles.dividerRow}>
                 <View style={styles.dividerLine} />
