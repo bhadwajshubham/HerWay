@@ -1,4 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+
+const EAS_PROJECT_ID = 'ba16eba7-e1e1-482b-b855-e7b53c273af7';
 
 export default ({ config }: ConfigContext): ExpoConfig => {
   const variant = process.env.APP_VARIANT === 'driver' ? 'driver' : 'rider';
@@ -11,31 +15,39 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     throw new Error('Production HerWay builds require approved ride and safety services');
   }
 
-  if (buildProfile === 'preview' && (!apiUrl || !apiUrl.startsWith('https://'))) {
-    throw new Error('Preview builds require an HTTPS API_URL');
-  }
+  const androidGoogleServices = './firebase/google-services.json';
+  const iosGoogleServices = './firebase/GoogleService-Info.plist';
+  const hasAndroidGoogleServices = fs.existsSync(path.resolve(__dirname, androidGoogleServices));
+  const hasIosGoogleServices = fs.existsSync(path.resolve(__dirname, iosGoogleServices));
 
   return {
     ...config,
+    owner: 'herway202',
     name: variant === 'driver' ? 'HerWay Captain' : 'HerWay',
     slug: variant === 'driver' ? 'herway-captain' : 'herway',
     scheme: variant === 'driver' ? 'herway-driver' : 'herway',
-   android: {
+    plugins: config.plugins ?? ['expo-router'],
+    android: {
       package: variant === 'driver' ? 'com.herway.herWay.captain' : 'com.herway.her_way',
-      googleServicesFile: './firebase/google-services.json',
+      ...(hasAndroidGoogleServices ? { googleServicesFile: androidGoogleServices } : {}),
       adaptiveIcon: { backgroundColor: '#0B1F33' },
-      config: {
-        googleMaps: {
-          apiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_KEY
-        }
-      }
+      permissions: ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION'],
+      ...(process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_KEY
+        ? {
+            config: {
+              googleMaps: {
+                apiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_KEY
+              }
+            }
+          }
+        : {})
     },
-    
     ios: {
       bundleIdentifier: variant === 'driver' ? 'com.herway.herWay.captain' : 'com.herway.herWay',
-      googleServicesFile: './firebase/GoogleService-Info.plist'
+      ...(hasIosGoogleServices ? { googleServicesFile: iosGoogleServices } : {})
     },
     extra: {
+      ...config.extra,
       appVariant: variant,
       appMode,
       firebaseWebApiKey:
@@ -45,7 +57,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       firebaseProjectId: process.env.FIREBASE_PROJECT_ID ?? 'herway-app-f6e0f',
       firebaseAppId: process.env.FIREBASE_APP_ID ?? '1:399711586983:web:458cd8b8c59378e45da982',
       apiUrl: resolvedApiUrl,
-      easProjectId: process.env.EAS_PROJECT_ID
+      eas: {
+        projectId: process.env.EAS_PROJECT_ID ?? EAS_PROJECT_ID
+      }
     }
   };
 };
