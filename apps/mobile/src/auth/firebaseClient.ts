@@ -1,14 +1,13 @@
-import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { getApps, initializeApp } from 'firebase/app';
-import { getAuth, signInWithPhoneNumber, type ConfirmationResult } from 'firebase/auth';
-
-interface FirebaseExtra {
-  firebaseWebApiKey?: string;
-  firebaseAuthDomain?: string;
-  firebaseProjectId?: string;
-  firebaseAppId?: string;
-}
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signInWithPhoneNumber,
+  updateProfile,
+  type ConfirmationResult,
+  type UserCredential
+} from 'firebase/auth';
+import { getFirebaseAuth, isFirebaseConfigured } from '../firebase/client';
 
 export interface PhoneOtpProvider {
   sendOtp(phoneE164: string): Promise<ConfirmationResult | null>;
@@ -19,8 +18,8 @@ export interface GoogleAuthProvider {
 }
 
 export class FirebaseOtpUnavailableError extends Error {
-  constructor() {
-    super('Firebase OTP is not configured for this build');
+  constructor(message = 'Firebase sign-in is not configured for this build') {
+    super(message);
     this.name = 'FirebaseOtpUnavailableError';
   }
 }
@@ -76,7 +75,12 @@ export function classifyFirebaseAuthError(error: unknown): FirebaseAuthFailureKi
     code === 'auth/invalid-phone-number' ||
     code === 'auth/missing-phone-number' ||
     code === 'auth/captcha-check-failed' ||
-    code === 'auth/invalid-recaptcha-token'
+    code === 'auth/invalid-recaptcha-token' ||
+    code === 'auth/invalid-email' ||
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/weak-password'
   ) {
     return 'invalid';
   }
@@ -94,35 +98,73 @@ export function firebaseAuthFailureMessage(kind: FirebaseAuthFailureKind): strin
     case 'network':
       return 'Network error. Check your connection and retry.';
     case 'invalid':
-      return 'Invalid phone number or verification check. Review the details and retry.';
+      return 'Check your credentials or phone number and try again.';
     default:
       return 'Sign-in could not be completed. Please retry.';
   }
 }
 
+export function firebaseAuthErrorDetail(error: unknown): string {
+  const code =
+    typeof (error as { code?: unknown })?.code === 'string'
+      ? (error as { code: string }).code
+      : '';
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Switch to Sign in.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters.';
+    case 'auth/invalid-email':
+      return 'Enter a valid email address.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Try again or create a new account.';
+    case 'auth/operation-not-allowed':
+      return 'Enable Email/Password sign-in in Firebase Console -> Authentication -> Sign-in method.';
+    default:
+      return firebaseAuthFailureMessage(classifyFirebaseAuthError(error));
+  }
+}
+
+export async function signInWithEmailAccount(
+  email: string,
+  password: string
+): Promise<UserCredential> {
+  if (!isFirebaseConfigured()) {
+    throw new FirebaseOtpUnavailableError();
+  }
+  const auth = getFirebaseAuth();
+  return signInWithEmailAndPassword(auth, email.trim(), password);
+}
+
+export async function createEmailAccount(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<UserCredential> {
+  if (!isFirebaseConfigured()) {
+    throw new FirebaseOtpUnavailableError();
+  }
+  const auth = getFirebaseAuth();
+  const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const cleanName = displayName.trim();
+  if (cleanName.length > 0) {
+    await updateProfile(credential.user, { displayName: cleanName });
+  }
+  return credential;
+}
+
 export function createFirebaseGoogleProvider(): GoogleAuthProvider {
   return {
     async signIn(): Promise<{ user: { getIdToken(): Promise<string> } }> {
-      if (Platform.OS !== 'web') {
+      if (Platform.OS !== 'web' || typeof window === 'undefined') {
+        throw new FirebaseOtpUnavailableError('Use Email sign-in on mobile devices.');
+      }
+      if (!isFirebaseConfigured()) {
         throw new FirebaseOtpUnavailableError();
       }
-      const extra = (Constants.expoConfig?.extra ?? {}) as FirebaseExtra;
-      if (!extra.firebaseWebApiKey || !extra.firebaseProjectId || !extra.firebaseAppId) {
-        throw new FirebaseOtpUnavailableError();
-      }
-      if (typeof window === 'undefined') {
-        throw new FirebaseOtpUnavailableError();
-      }
-
-      const app =
-        getApps()[0] ??
-        initializeApp({
-          apiKey: extra.firebaseWebApiKey,
-          authDomain: extra.firebaseAuthDomain,
-          projectId: extra.firebaseProjectId,
-          appId: extra.firebaseAppId
-        });
-      const auth = getAuth(app);
+      const auth = getFirebaseAuth();
       const {
         GoogleAuthProvider,
         signInWithPopup,
@@ -153,27 +195,13 @@ export function createFirebaseGoogleProvider(): GoogleAuthProvider {
 export function createFirebaseOtpProvider(recaptchaContainerId?: string): PhoneOtpProvider {
   return {
     async sendOtp(phoneE164: string): Promise<ConfirmationResult | null> {
-      if (Platform.OS !== 'web') {
+      if (Platform.OS !== 'web' || typeof window === 'undefined' || !recaptchaContainerId) {
+        throw new FirebaseOtpUnavailableError('Use Email sign-in on mobile devices.');
+      }
+      if (!isFirebaseConfigured()) {
         throw new FirebaseOtpUnavailableError();
       }
-      const extra = (Constants.expoConfig?.extra ?? {}) as FirebaseExtra;
-      if (!extra.firebaseWebApiKey || !extra.firebaseProjectId || !extra.firebaseAppId) {
-        throw new FirebaseOtpUnavailableError();
-      }
-
-      if (typeof window === 'undefined' || !recaptchaContainerId) {
-        throw new FirebaseOtpUnavailableError();
-      }
-
-      const app =
-        getApps()[0] ??
-        initializeApp({
-          apiKey: extra.firebaseWebApiKey,
-          authDomain: extra.firebaseAuthDomain,
-          projectId: extra.firebaseProjectId,
-          appId: extra.firebaseAppId
-        });
-      const auth = getAuth(app);
+      const auth = getFirebaseAuth();
       const { RecaptchaVerifier } = await import('firebase/auth');
       if (typeof document !== 'undefined' && !document.getElementById(recaptchaContainerId)) {
         const container = document.createElement('div');

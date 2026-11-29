@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 import { ArrowRight, CarFront, MapPin, ShieldCheck, Star } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
 import type { RideRequest } from '@herway/shared';
 import { theme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
@@ -20,7 +19,6 @@ const NEXT_ACTION: Partial<Record<RideRequest['status'], string>> = {
 };
 
 export default function CaptainScreen() {
-  const router = useRouter();
   const identity = useIdentity();
   const [rides, setRides] = useState<RideRequest[]>([]);
   const [active, setActive] = useState<RideRequest | null>(null);
@@ -66,14 +64,14 @@ export default function CaptainScreen() {
         });
         await acceptRide(ride.rideId, captain);
         setActive({ ...ride, status: 'DRIVER_ACCEPTED', captain });
-        router.push({ pathname: '/trip-live', params: { rideId: ride.rideId } });
+        setStatus('');
       } catch (error) {
         setStatus(error instanceof Error ? error.message : 'Could not accept the ride.');
       } finally {
         setBusy(false);
       }
     },
-    [busy, identity, plate, router, vehicle]
+    [busy, identity, plate, vehicle]
   );
 
   const onAdvance = useCallback(async () => {

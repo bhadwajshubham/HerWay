@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   ArrowRight,
   CarFront,
   Clock3,
   ShieldCheck,
   Star,
+  Users,
   Zap
 } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -51,32 +52,47 @@ export const rideOptions = [
   }
 ] as const;
 
+const DEFAULT_PICKUP = { lat: 17.4435, lng: 78.3772 };
+const DEFAULT_DROPOFF = { lat: 17.2403, lng: 78.4294 };
+
 export default function RideOptionsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     destination?: string;
     lat?: string;
     lon?: string;
+    pickupLat?: string;
+    pickupLon?: string;
     pickupMode?: string;
   }>();
   const [selected, setSelected] = useState<(typeof rideOptions)[number]['id']>('calm');
   const [sort, setSort] = useState<'recommended' | 'price' | 'arrival'>('recommended');
+  const [seats, setSeats] = useState(1);
+  const [note, setNote] = useState('');
   const [route, setRoute] = useState<OsrmRouteResult | null>(null);
   const [busy, setBusy] = useState(false);
   const identity = useIdentity();
 
-  const latitude = Number(params.lat);
-  const longitude = Number(params.lon);
   const destination = typeof params.destination === 'string' ? params.destination.trim() : '';
   const pickupLabel = params.pickupMode === 'current' ? 'Current location' : 'HITEC City Gate 2';
-  const pickupPoint =
-    params.pickupMode === 'current' && Number.isFinite(latitude) && Number.isFinite(longitude)
-      ? { lat: latitude, lng: longitude }
-      : { lat: 17.4435, lng: 78.3772 };
-  const dropoffPoint =
-    Number.isFinite(latitude) && Number.isFinite(longitude) && latitude !== 0 && longitude !== 0
-      ? { lat: latitude, lng: longitude }
-      : { lat: 17.2403, lng: 78.4294 };
+
+  const pickupPoint = useMemo(() => {
+    const pLat = Number(params.pickupLat);
+    const pLon = Number(params.pickupLon);
+    if (Number.isFinite(pLat) && Number.isFinite(pLon) && pLat !== 0 && pLon !== 0) {
+      return { lat: pLat, lng: pLon };
+    }
+    return DEFAULT_PICKUP;
+  }, [params.pickupLat, params.pickupLon]);
+
+  const dropoffPoint = useMemo(() => {
+    const dLat = Number(params.lat);
+    const dLon = Number(params.lon);
+    if (Number.isFinite(dLat) && Number.isFinite(dLon) && dLat !== 0 && dLon !== 0) {
+      return { lat: dLat, lng: dLon };
+    }
+    return DEFAULT_DROPOFF;
+  }, [params.lat, params.lon]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -88,14 +104,17 @@ export default function RideOptionsScreen() {
         }
       });
     return () => controller.abort();
-  }, [dropoffPoint.lat, dropoffPoint.lng, pickupPoint.lat, pickupPoint.lng]);
+  }, [dropoffPoint, pickupPoint]);
 
   const sortedOptions = sortRideOptions(rideOptions, sort);
 
   const onRequestRide = useCallback(async () => {
     if (busy) return;
     if (!identity.ready) {
-      Alert.alert('Sign in required', 'Sign in with Google to request a women-only ride.');
+      Alert.alert('Sign in required', 'Sign in to request a women-only ride.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign in', onPress: () => router.push('/auth') }
+      ]);
       return;
     }
     if (destination.length < 3) {
@@ -113,11 +132,12 @@ export default function RideOptionsScreen() {
           pickupPoint,
           dropoffPoint,
           rideCategory: selected === 'comfort' ? 'premium' : 'standard',
-          seats: 1,
-          womenOnly: true
+          seats,
+          womenOnly: true,
+          note: note.trim() ? note.trim() : undefined
         }
       );
-      router.push({ pathname: '/trip-live', params: { rideId } });
+      router.replace({ pathname: '/trip-live', params: { rideId } });
     } catch (error) {
       Alert.alert(
         'Could not request ride',
@@ -126,13 +146,14 @@ export default function RideOptionsScreen() {
     } finally {
       setBusy(false);
     }
-  }, [busy, destination, dropoffPoint, identity, pickupLabel, pickupPoint, router, selected]);
+  }, [busy, destination, dropoffPoint, identity, note, pickupLabel, pickupPoint, router, seats, selected]);
 
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <ScreenHeader badge="RIDE SEARCH" tone="teal" />
@@ -241,6 +262,38 @@ export default function RideOptionsScreen() {
               </SpringPressable>
             );
           })}
+        </View>
+
+        <View style={styles.extrasCard}>
+          <View style={styles.seatsHeader}>
+            <Users size={16} color={theme.color.teal} />
+            <Text style={styles.seatsTitle}>Seats needed</Text>
+          </View>
+          <View style={styles.seatsRow}>
+            {[1, 2, 3, 4].map((count) => {
+              const active = seats === count;
+              return (
+                <SpringPressable
+                  key={count}
+                  onPress={() => setSeats(count)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[styles.seatChip, active && styles.seatChipActive]}
+                >
+                  <Text style={[styles.seatText, active && styles.seatTextActive]}>{count}</Text>
+                </SpringPressable>
+              );
+            })}
+          </View>
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            maxLength={200}
+            placeholder="Pickup note for captain (optional)"
+            placeholderTextColor={theme.color.muted}
+            accessibilityLabel="Note for captain"
+            style={styles.noteInput}
+          />
         </View>
 
         <SpringPressable
@@ -465,6 +518,63 @@ const styles = StyleSheet.create({
     color: theme.color.white,
     fontSize: 16,
     fontFamily: theme.font.bold
+  },
+  extrasCard: {
+    marginTop: 14,
+    borderRadius: theme.radius.xl,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    padding: 14
+  },
+  seatsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  seatsTitle: {
+    color: theme.color.white,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  seatsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10
+  },
+  seatChip: {
+    flex: 1,
+    height: 42,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surface,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  seatChipActive: {
+    borderColor: theme.color.teal,
+    backgroundColor: theme.color.tealSoft
+  },
+  seatText: {
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.bold
+  },
+  seatTextActive: {
+    color: theme.color.teal
+  },
+  noteInput: {
+    marginTop: 10,
+    minHeight: 46,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surface,
+    color: theme.color.white,
+    paddingHorizontal: 12,
+    fontSize: 13,
+    fontFamily: theme.font.regular
   },
   primaryCta: {
     minHeight: 54,

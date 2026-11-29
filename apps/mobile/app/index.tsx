@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Briefcase,
@@ -13,10 +14,13 @@ import {
   Siren,
   UserRound
 } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { theme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
+import { getActiveRideId } from '../src/firebase/activeRide';
+import { subscribeRide, type RideWithPin } from '../src/firebase/rides';
+import { useIdentity } from '../src/firebase/useIdentity';
 
 const quickActions = [
   { label: 'Home', detail: 'Saved place', Icon: Home },
@@ -27,6 +31,51 @@ const quickActions = [
 
 export default function Index() {
   const router = useRouter();
+  const identity = useIdentity();
+  const [activeRideId, setActiveRideId] = useState('');
+  const [activeRide, setActiveRide] = useState<RideWithPin | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      let mounted = true;
+      void getActiveRideId().then((storedId) => {
+        if (mounted) setActiveRideId(storedId ?? '');
+      });
+      return () => {
+        mounted = false;
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    if (!activeRideId) {
+      setActiveRide(null);
+      return;
+    }
+    return subscribeRide(
+      activeRideId,
+      (next) => {
+        if (next && next.status !== 'COMPLETED' && next.status !== 'CANCELLED') {
+          setActiveRide(next);
+        } else {
+          setActiveRide(null);
+        }
+      },
+      () => setActiveRide(null)
+    );
+  }, [activeRideId]);
+
+  const showPinOnHome = Boolean(
+    activeRide && (activeRide.status === 'DRIVER_ACCEPTED' || activeRide.status === 'ARRIVED')
+  );
+
+  const openTripCard = () => {
+    if (activeRide) {
+      router.push({ pathname: '/trip-live', params: { rideId: activeRide.rideId } });
+      return;
+    }
+    router.push('/destination');
+  };
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -37,19 +86,32 @@ export default function Index() {
       >
         <View style={styles.headerRow}>
           <View>
-            <Text style={styles.greeting}>Welcome back</Text>
+            <Text style={styles.greeting}>
+              {identity.ready ? `Welcome back, ${identity.displayName}` : 'Welcome back'}
+            </Text>
             <Text accessibilityRole="header" style={styles.brandTitle}>
               HerWay
             </Text>
           </View>
-          <SpringPressable
-            onPress={() => router.push('/community')}
-            accessibilityRole="button"
-            accessibilityLabel="Open community"
-            style={({ pressed }) => [styles.circleBadge, pressed && styles.pressed]}
-          >
-            <Text style={styles.circleBadgeText}>CIRCLE</Text>
-          </SpringPressable>
+          {identity.ready ? (
+            <SpringPressable
+              onPress={() => router.push('/community')}
+              accessibilityRole="button"
+              accessibilityLabel="Open community"
+              style={({ pressed }) => [styles.circleBadge, pressed && styles.pressed]}
+            >
+              <Text style={styles.circleBadgeText}>CIRCLE</Text>
+            </SpringPressable>
+          ) : (
+            <SpringPressable
+              onPress={() => router.push('/auth')}
+              accessibilityRole="button"
+              accessibilityLabel="Sign in to HerWay"
+              style={({ pressed }) => [styles.signInBadge, pressed && styles.pressed]}
+            >
+              <Text style={styles.signInBadgeText}>SIGN IN</Text>
+            </SpringPressable>
+          )}
         </View>
 
         <Text accessibilityRole="header" style={styles.heroHeadline}>
@@ -88,14 +150,28 @@ export default function Index() {
         </View>
 
         <SpringPressable
-          onPress={() => router.push('/trip-live')}
+          onPress={openTripCard}
           accessibilityRole="button"
-          style={({ pressed }) => [styles.tripCard, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.tripCard,
+            activeRide && styles.tripCardActive,
+            pressed && styles.pressed
+          ]}
         >
           <View style={styles.tripCardRow}>
             <View style={styles.tripCopy}>
-              <Text style={styles.tripTitle}>Live trip & PIN</Text>
-              <Text style={styles.tripSub}>No active trip · OSRM route & start PIN</Text>
+              <Text style={styles.tripTitle}>
+                {activeRide
+                  ? `Active ride · ${activeRide.status.replace('_', ' ')}`
+                  : 'Live trip & PIN'}
+              </Text>
+              <Text numberOfLines={1} style={styles.tripSub}>
+                {activeRide
+                  ? showPinOnHome
+                    ? `${activeRide.dropoff} · Start PIN ${activeRide.startPin}`
+                    : `${activeRide.pickup} → ${activeRide.dropoff}`
+                  : 'No active trip · Tap to book a women-only ride'}
+              </Text>
             </View>
             <View style={styles.tripPinIcon}>
               <MapPin size={22} color={theme.color.textOnAccent} />
@@ -196,7 +272,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.regular
   },
   brandTitle: {
-    color: theme.color.orange,
+    color: theme.color.teal,
     fontSize: 28,
     lineHeight: 34,
     fontFamily: theme.font.bold,
@@ -212,6 +288,18 @@ const styles = StyleSheet.create({
   },
   circleBadgeText: {
     color: theme.color.teal,
+    fontSize: 11,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.6
+  },
+  signInBadge: {
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.teal,
+    paddingHorizontal: 14,
+    paddingVertical: 7
+  },
+  signInBadgeText: {
+    color: theme.color.textOnAccent,
     fontSize: 11,
     fontFamily: theme.font.bold,
     letterSpacing: 0.6
@@ -284,6 +372,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.color.border,
     padding: 16
+  },
+  tripCardActive: {
+    borderColor: theme.color.teal,
+    backgroundColor: theme.color.tealSoft
   },
   tripCardRow: {
     flexDirection: 'row',
