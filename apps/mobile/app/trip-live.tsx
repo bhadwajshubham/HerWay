@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import {
   KeyRound,
   MessageCircle,
   Navigation,
+  IndianRupee,
   Share2,
   ShieldCheck,
   Siren,
@@ -35,6 +36,7 @@ import { cancelRide, subscribeRide, type RideWithPin } from '../src/firebase/rid
 import { subscribeLiveLocation, type LiveFix } from '../src/firebase/liveLocation';
 import { getActiveRideId } from '../src/firebase/activeRide';
 import { useIdentity } from '../src/firebase/useIdentity';
+import { formatFareBreakdown, quoteFareForRoute } from '../src/domain/fare';
 import {
   fetchOsrmRoute,
   formatDistanceKm,
@@ -110,6 +112,7 @@ export default function TripLiveScreen() {
   const [route, setRoute] = useState<OsrmRouteResult | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [cancelling, setCancelling] = useState(false);
+  const [paidMethod, setPaidMethod] = useState<'UPI' | 'Cash' | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -175,6 +178,12 @@ export default function TripLiveScreen() {
   }, [originPoint?.lat, originPoint?.lng, destPoint?.lat, destPoint?.lng]);
 
   const isActive = ride !== null && ride.status !== 'COMPLETED' && ride.status !== 'CANCELLED';
+  const receiptQuote = useMemo(() => {
+    if (!ride || ride.status !== 'COMPLETED') return null;
+    if (ride.fareQuote) return ride.fareQuote;
+    if (!ride.pickupPoint || !ride.dropoffPoint) return null;
+    return quoteFareForRoute('calm', route, ride.pickupPoint, ride.dropoffPoint, ride.updatedAt);
+  }, [ride, route]);
 
   useEffect(() => {
     if (!liveFix || !isActive) return;
@@ -533,6 +542,78 @@ export default function TripLiveScreen() {
                   <Text style={styles.cancelText}>Cancel ride</Text>
                 )}
               </SpringPressable>
+            ) : null}
+
+            {ride.status === 'COMPLETED' && receiptQuote ? (
+              <FadeIn delay={100}>
+                <View style={styles.receiptCard}>
+                  <View style={styles.receiptHeader}>
+                    <IndianRupee size={20} color={theme.color.teal} />
+                    <Text accessibilityRole="header" style={styles.receiptTitle}>
+                      Trip Summary
+                    </Text>
+                  </View>
+                  <Text style={styles.receiptDemoNote}>Demo receipt · no payment was processed</Text>
+
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptLabel}>Route</Text>
+                    <Text style={styles.receiptValue} numberOfLines={2}>
+                      {ride.pickup} → {ride.dropoff}
+                    </Text>
+                  </View>
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptLabel}>Distance / time</Text>
+                    <Text style={styles.receiptValue}>
+                      {formatDistanceKm(receiptQuote.distanceKm)} · ~{formatEtaMinutes(receiptQuote.durationMin)}
+                    </Text>
+                  </View>
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptLabel}>Fare formula</Text>
+                    <Text style={styles.receiptValue} numberOfLines={3}>
+                      {formatFareBreakdown(receiptQuote)}
+                    </Text>
+                  </View>
+                  <View style={styles.receiptDivider} />
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptTotalLabel}>Total fare (INR)</Text>
+                    <Text style={styles.receiptTotal}>₹{receiptQuote.amount.toFixed(2)}</Text>
+                  </View>
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptLabel}>Platform commission</Text>
+                    <Text style={styles.receiptValue}>0% · ₹0.00</Text>
+                  </View>
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptLabel}>Captain earnings preview</Text>
+                    <Text style={styles.receiptValue}>₹{receiptQuote.amount.toFixed(2)}</Text>
+                  </View>
+
+                  {paidMethod ? (
+                    <View accessibilityRole="alert" style={styles.paidBanner}>
+                      <CheckCircle2 size={18} color={theme.color.success} />
+                      <Text style={styles.paidText}>Marked paid via {paidMethod} (demo only)</Text>
+                    </View>
+                  ) : (
+                    <View style={styles.paidChoices}>
+                      <SpringPressable
+                        onPress={() => setPaidMethod('UPI')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Mark paid via UPI"
+                        style={styles.paidChoice}
+                      >
+                        <Text style={styles.paidChoiceText}>Mark paid (UPI)</Text>
+                      </SpringPressable>
+                      <SpringPressable
+                        onPress={() => setPaidMethod('Cash')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Mark paid via Cash"
+                        style={styles.paidChoice}
+                      >
+                        <Text style={styles.paidChoiceText}>Mark paid (Cash)</Text>
+                      </SpringPressable>
+                    </View>
+                  )}
+                </View>
+              </FadeIn>
             ) : null}
 
             {ride.status === 'COMPLETED' || ride.status === 'CANCELLED' ? (
@@ -953,6 +1034,103 @@ const styles = StyleSheet.create({
   cancelText: {
     color: theme.color.danger,
     fontSize: 14,
+    fontFamily: theme.font.bold
+  },
+  receiptCard: {
+    marginTop: 14,
+    borderRadius: theme.radius.xl,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.35)',
+    padding: 16
+  },
+  receiptHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  receiptTitle: {
+    color: theme.color.white,
+    fontSize: 18,
+    fontFamily: theme.font.bold
+  },
+  receiptDemoNote: {
+    color: theme.color.orange,
+    fontSize: 11,
+    fontFamily: theme.font.semibold,
+    marginTop: 4
+  },
+  receiptRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 10
+  },
+  receiptLabel: {
+    color: theme.color.muted,
+    fontSize: 12,
+    fontFamily: theme.font.regular,
+    flex: 1
+  },
+  receiptValue: {
+    color: theme.color.white,
+    fontSize: 12,
+    fontFamily: theme.font.semibold,
+    flex: 1,
+    textAlign: 'right'
+  },
+  receiptDivider: {
+    height: 1,
+    backgroundColor: theme.color.border,
+    marginVertical: 12
+  },
+  receiptTotalLabel: {
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.bold,
+    flex: 1
+  },
+  receiptTotal: {
+    color: theme.color.teal,
+    fontSize: 20,
+    fontFamily: theme.font.bold,
+    textAlign: 'right'
+  },
+  paidChoices: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 14
+  },
+  paidChoice: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.color.teal,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  paidChoiceText: {
+    color: theme.color.teal,
+    fontSize: 12,
+    fontFamily: theme.font.bold
+  },
+  paidBanner: {
+    marginTop: 14,
+    minHeight: 44,
+    borderRadius: theme.radius.md,
+    backgroundColor: 'rgba(34, 197, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(34, 197, 94, 0.4)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8
+  },
+  paidText: {
+    color: theme.color.success,
+    fontSize: 12,
     fontFamily: theme.font.bold
   },
   terminalCard: {

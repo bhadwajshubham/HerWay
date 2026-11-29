@@ -14,8 +14,10 @@ import {
 } from 'firebase/firestore';
 import {
   canTransitionRideStatus,
+  FareQuoteSchema,
   nextRideStatus,
   type Captain,
+  type FareQuote,
   type RideChatMessage,
   type RideRequest,
   type RideRequestCreate,
@@ -58,6 +60,11 @@ function toMillis(value: unknown): number {
   return 0;
 }
 
+function parseFareQuote(value: unknown): FareQuote | undefined {
+  const parsed = FareQuoteSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
 function mapRide(id: string, data: Record<string, unknown>): RideWithPin {
   const rawPin = typeof data.startPin === 'string' ? data.startPin.trim() : '';
   return {
@@ -74,6 +81,7 @@ function mapRide(id: string, data: Record<string, unknown>): RideWithPin {
     note: typeof data.note === 'string' ? data.note : undefined,
     status: (data.status as RideStatus) ?? 'SEARCHING',
     captain: (data.captain as Captain | null) ?? null,
+    fareQuote: parseFareQuote(data.fareQuote),
     startPin: /^[0-9]{4}$/.test(rawPin) ? rawPin : deriveFallbackPin(id),
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt)
@@ -97,6 +105,7 @@ export async function createRide(
     seats: input.seats,
     womenOnly: true,
     note: input.note ?? null,
+    fareQuote: input.fareQuote ?? null,
     status: 'SEARCHING',
     captain: null,
     startPin,

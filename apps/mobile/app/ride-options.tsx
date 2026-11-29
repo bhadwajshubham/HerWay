@@ -18,6 +18,7 @@ import { OpenStreetMap } from '../src/components/OpenStreetMap';
 import { createRide } from '../src/firebase/rides';
 import { useIdentity } from '../src/firebase/useIdentity';
 import { sortRideOptions } from '../src/domain/rideOptions';
+import { formatFareBreakdown, quoteFareForRoute } from '../src/domain/fare';
 import {
   fetchOsrmRoute,
   formatDistanceKm,
@@ -30,7 +31,6 @@ export const rideOptions = [
     id: 'calm',
     title: 'HerWay Calm',
     detail: 'Verified woman captain · 4 min pickup',
-    price: 180,
     eta: 4,
     Icon: ShieldCheck
   },
@@ -38,7 +38,6 @@ export const rideOptions = [
     id: 'comfort',
     title: 'HerWay Comfort',
     detail: 'Extra space · 6 min pickup',
-    price: 245,
     eta: 6,
     Icon: Star
   },
@@ -46,7 +45,6 @@ export const rideOptions = [
     id: 'quick',
     title: 'Quick ride',
     detail: 'Nearest captain · 8 min pickup',
-    price: 150,
     eta: 8,
     Icon: Zap
   }
@@ -106,7 +104,21 @@ export default function RideOptionsScreen() {
     return () => controller.abort();
   }, [dropoffPoint, pickupPoint]);
 
-  const sortedOptions = sortRideOptions(rideOptions, sort);
+  const quotes = useMemo(
+    () =>
+      Object.fromEntries(
+        rideOptions.map((option) => [
+          option.id,
+          quoteFareForRoute(option.id, route, pickupPoint, dropoffPoint)
+        ])
+      ) as Record<(typeof rideOptions)[number]['id'], ReturnType<typeof quoteFareForRoute>>,
+    [dropoffPoint, pickupPoint, route]
+  );
+
+  const sortedOptions = sortRideOptions(
+    rideOptions.map((option) => ({ ...option, price: quotes[option.id].amount })),
+    sort
+  );
 
   const onRequestRide = useCallback(async () => {
     if (busy) return;
@@ -134,7 +146,8 @@ export default function RideOptionsScreen() {
           rideCategory: selected === 'comfort' ? 'premium' : 'standard',
           seats,
           womenOnly: true,
-          note: note.trim() ? note.trim() : undefined
+          note: note.trim() ? note.trim() : undefined,
+          fareQuote: quotes[selected]
         }
       );
       router.replace({ pathname: '/trip-live', params: { rideId } });
@@ -146,7 +159,7 @@ export default function RideOptionsScreen() {
     } finally {
       setBusy(false);
     }
-  }, [busy, destination, dropoffPoint, identity, note, pickupLabel, pickupPoint, router, seats, selected]);
+  }, [busy, destination, dropoffPoint, identity, note, pickupLabel, pickupPoint, quotes, router, seats, selected]);
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -258,7 +271,12 @@ export default function RideOptionsScreen() {
                     <Text style={styles.optionDetail}>{option.detail}</Text>
                   </View>
                 </View>
-                <Text style={styles.optionPrice}>₹{option.price}</Text>
+                <View style={styles.optionPriceWrap}>
+                  <Text style={styles.optionPrice}>₹{option.price}</Text>
+                  <Text style={styles.optionFareFormula} numberOfLines={2}>
+                    {formatFareBreakdown(quotes[option.id])}
+                  </Text>
+                </View>
               </SpringPressable>
             );
           })}
@@ -514,10 +532,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: theme.font.regular
   },
+  optionPriceWrap: {
+    maxWidth: 190,
+    marginLeft: 8,
+    alignItems: 'flex-end'
+  },
   optionPrice: {
     color: theme.color.white,
     fontSize: 16,
     fontFamily: theme.font.bold
+  },
+  optionFareFormula: {
+    color: theme.color.muted,
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: theme.font.regular,
+    textAlign: 'right',
+    marginTop: 3
   },
   extrasCard: {
     marginTop: 14,

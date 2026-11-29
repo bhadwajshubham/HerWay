@@ -157,7 +157,14 @@ service cloud.firestore {
     match /sosCases/{caseId} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid || hasRole('operator') || hasRole('admin'));
       allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if false;
+      allow update: if isSelf(resource.data.userId)
+        && resource.data.status == 'ACTIVE'
+        && request.resource.data.status == 'RESOLVED'
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.rideId == resource.data.rideId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['status', 'resolvedAt']);
+      allow delete: if false;
     }
 
     match /idempotency/{id} {

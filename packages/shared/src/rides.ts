@@ -7,6 +7,23 @@ export const GeoPointSchema = z.object({
 });
 export type GeoPoint = z.infer<typeof GeoPointSchema>;
 
+export const FareTierSchema = z.enum(['calm', 'comfort', 'quick']);
+export type FareTier = z.infer<typeof FareTierSchema>;
+
+export const FareQuoteSchema = z.object({
+  amount: z.number().nonnegative(),
+  base: z.number().nonnegative(),
+  perKm: z.number().nonnegative(),
+  perMin: z.number().nonnegative(),
+  distanceKm: z.number().nonnegative(),
+  durationMin: z.number().nonnegative(),
+  minimum: z.number().positive(),
+  tier: FareTierSchema,
+  source: z.enum(['osrm', 'estimate', 'minimum']),
+  quotedAt: z.number().int().nonnegative()
+});
+export type FareQuote = z.infer<typeof FareQuoteSchema>;
+
 export const RideRequestCreateSchema = z
   .object({
     pickup: z.string().trim().min(3).max(240),
@@ -16,7 +33,8 @@ export const RideRequestCreateSchema = z
     rideCategory: z.enum(['standard', 'premium', 'accessible']).default('standard'),
     seats: z.number().int().min(1).max(4).default(1),
     womenOnly: z.literal(true).default(true),
-    note: z.string().trim().max(240).optional()
+    note: z.string().trim().max(240).optional(),
+    fareQuote: FareQuoteSchema.optional()
   })
   .strict()
   .refine((value) => value.pickup.toLowerCase() !== value.dropoff.toLowerCase(), {
@@ -56,6 +74,7 @@ export const RideRequestSchema = z.object({
   seats: z.number().int().min(1).max(4),
   womenOnly: z.literal(true),
   note: z.string().trim().max(240).optional(),
+  fareQuote: FareQuoteSchema.optional(),
   status: RideStatusSchema,
   captain: CaptainSchema.nullable(),
   createdAt: z.number().int().nonnegative(),

@@ -1,390 +1,296 @@
-import { useCallback, useEffect, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ArrowBigUp, MessageCircle, ShieldCheck } from 'lucide-react-native';
-import { CommunityPostCreateSchema, type CommunityPost } from '@herway/shared';
-import { theme } from '../src/theme';
-import { ScreenHeader } from '../src/components/ScreenHeader';
-import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
-import { FadeIn } from '../src/components/motion';
-import { createCommunityPost, subscribeCommunityPosts, upvotePost } from '../src/firebase/community';
-import { useIdentity } from '../src/firebase/useIdentity';
+import { createHash } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { DecodedIdToken } from 'firebase-admin/auth';
+import { z } from 'zod';
+import {
+  AvailableCirclesResponseSchema,
+  MembershipRequestResponseSchema
+} from '@herway/shared';
+import {
+  FirebaseAuthUnavailableError,
+  createFirebaseTokenVerifier
+} from '../auth/firebase.js';
+import { firestore } from '../repositories/firestore.js';
 
-const CATEGORIES: { id: CommunityPost['category']; label: string }[] = [
-  { id: 'share_request', label: 'Share request' },
-  { id: 'route_tip', label: 'Route tip' },
-  { id: 'safety_note', label: 'Safety note' },
-  { id: 'general', label: 'General' }
-];
+export const CircleParamsSchema = z.object({
+  circleId: z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/)
+}).strict();
 
-export default function CommunityScreen() {
-  const identity = useIdentity();
-  const [posts, setPosts] = useState<CommunityPost[]>([]);
-  const [nickname, setNickname] = useState('');
-  const [body, setBody] = useState('');
-  const [category, setCategory] = useState<CommunityPost['category']>('general');
-  const [status, setStatus] = useState('');
-  const [posting, setPosting] = useState(false);
+export const MembershipRequestBodySchema = z.object({}).strict();
 
-  useEffect(() => subscribeCommunityPosts(setPosts, (error) => setStatus(error.message)), []);
+const PUBLIC_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'yahoo.com',
+  'icloud.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com'
+]);
 
-  const onPost = useCallback(async () => {
-    if (posting) return;
-    if (!identity.ready || !identity.uid) {
-      setStatus('Sign in to post to HerWay Circle.');
-      return;
-    }
-    const parsed = CommunityPostCreateSchema.safeParse({
-      nickname: nickname.trim(),
-      category,
-      body: body.trim()
-    });
-    if (!parsed.success) {
-      setStatus(parsed.error.issues[0]?.message ?? 'Check your post details.');
-      return;
-    }
-    setPosting(true);
-    setStatus('');
-    try {
-      await createCommunityPost(identity.uid, parsed.data);
-      setBody('');
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Could not publish post.');
-    } finally {
-      setPosting(false);
-    }
-  }, [body, category, identity, nickname, posting]);
-
-  return (
-    <SafeAreaView style={styles.screen}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <ScreenHeader badge="COMMUNITY" tone="teal" />
-
-        <FadeIn delay={40}>
-          <Text accessibilityRole="header" style={styles.title}>
-            HerWay Circle
-          </Text>
-          <Text style={styles.subtitle}>
-            Corridor updates, shift-pool notes, and safety tips from women in your network.
-          </Text>
-        </FadeIn>
-
-        <FadeIn delay={80}>
-          <View style={styles.composerCard}>
-            <Text style={styles.cardEyebrow}>POST TO CIRCLE</Text>
-            <TextInput
-              value={nickname}
-              onChangeText={setNickname}
-              placeholder="Your nickname (e.g. Ananya_HITEC)"
-              placeholderTextColor={theme.color.muted}
-              accessibilityLabel="Nickname"
-              style={styles.nickInput}
-            />
-
-            <View style={styles.categoryRow}>
-              {CATEGORIES.map((item) => {
-                const selected = category === item.id;
-                return (
-                  <SpringPressable
-                    key={item.id}
-                    onPress={() => setCategory(item.id)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    style={[styles.categoryChip, selected && styles.categoryChipActive]}
-                  >
-                    <Text
-                      style={[styles.categoryChipText, selected && styles.categoryChipTextActive]}
-                    >
-                      {item.label}
-                    </Text>
-                  </SpringPressable>
-                );
-              })}
-            </View>
-
-            <TextInput
-              value={body}
-              onChangeText={setBody}
-              placeholder="Share a commute shift tip, corridor note, or pool request..."
-              placeholderTextColor={theme.color.muted}
-              accessibilityLabel="Post body"
-              multiline
-              style={styles.bodyInput}
-            />
-
-            <SpringPressable
-              onPress={() => void onPost()}
-              disabled={posting}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.postBtn, (pressed || posting) && styles.pressed]}
-            >
-              <Text style={styles.postBtnText}>
-                {posting ? 'Publishing...' : 'Post to Circle'}
-              </Text>
-            </SpringPressable>
-          </View>
-        </FadeIn>
-
-        <View style={styles.feedList}>
-          {posts.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>
-                No posts yet. Start the conversation for your commute corridor.
-              </Text>
-            </View>
-          ) : null}
-
-          {posts.map((post, index) => (
-            <FadeIn key={post.postId} delay={Math.min(index, 8) * 40}>
-              <View style={styles.postCard}>
-                <View style={styles.postHeader}>
-                  <ShieldCheck size={16} color={theme.color.teal} />
-                  <Text style={styles.postAuthor}>{post.nickname}</Text>
-                  <View style={styles.tagBadge}>
-                    <Text style={styles.tagText}>{post.category.replace('_', ' ')}</Text>
-                  </View>
-                </View>
-
-                <Text style={styles.postBody}>{post.body}</Text>
-
-                <View style={styles.postFooter}>
-                  <SpringPressable
-                    onPress={() =>
-                      void upvotePost(post.postId).catch(() =>
-                        setStatus('Could not update upvote.')
-                      )
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel="Upvote post"
-                    style={styles.upvoteBtn}
-                  >
-                    <ArrowBigUp size={18} color={theme.color.orange} />
-                    <Text style={styles.upvoteCount}>{post.upvotes}</Text>
-                  </SpringPressable>
-                  <View style={styles.noteIndicator}>
-                    <MessageCircle size={14} color={theme.color.muted} />
-                    <Text style={styles.noteText}>Circle note</Text>
-                  </View>
-                </View>
-              </View>
-            </FadeIn>
-          ))}
-        </View>
-
-        {status ? (
-          <Text accessibilityRole="alert" style={styles.statusError}>
-            {status}
-          </Text>
-        ) : null}
-      </ScrollView>
-      <StickyBottomNavigation />
-    </SafeAreaView>
-  );
+export function isVerifiedOrganizationEmail(
+  email: string,
+  emailVerified: boolean,
+  organizationDomain: string
+): boolean {
+  if (!emailVerified) return false;
+  const normalized = email.trim().toLowerCase();
+  const domain = organizationDomain.trim().toLowerCase();
+  if (!domain || domain.startsWith('.') || domain.endsWith('.')) return false;
+  if (PUBLIC_EMAIL_DOMAINS.has(domain) || domain.startsWith('mail.')) return false;
+  const at = normalized.lastIndexOf('@');
+  if (at <= 0 || at !== normalized.indexOf('@')) return false;
+  return normalized.slice(at + 1) === domain;
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.color.surface
-  },
-  scroll: {
-    width: '100%'
-  },
-  content: {
-    width: '100%',
-    paddingHorizontal: theme.layout.screenPadding,
-    paddingTop: 16,
-    paddingBottom: 112
-  },
-  title: {
-    color: theme.color.white,
-    fontSize: 28,
-    lineHeight: 34,
-    fontFamily: theme.font.bold,
-    marginTop: 20
-  },
-  subtitle: {
-    color: theme.color.muted,
-    fontSize: 14,
-    lineHeight: 20,
-    fontFamily: theme.font.regular,
-    marginTop: 6
-  },
-  composerCard: {
-    marginTop: 18,
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-    padding: 16
-  },
-  cardEyebrow: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.5,
-    marginBottom: 8
-  },
-  nickInput: {
-    color: theme.color.white,
-    minHeight: 44,
-    fontSize: 14,
-    fontFamily: theme.font.semibold,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.color.border
-  },
-  categoryRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 12
-  },
-  categoryChip: {
-    borderRadius: theme.radius.pill,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surface,
-    paddingHorizontal: 12,
-    paddingVertical: 6
-  },
-  categoryChipActive: {
-    borderColor: theme.color.teal,
-    backgroundColor: theme.color.tealSoft
-  },
-  categoryChipText: {
-    color: theme.color.muted,
-    fontSize: 12,
-    fontFamily: theme.font.semibold
-  },
-  categoryChipTextActive: {
-    color: theme.color.teal,
-    fontFamily: theme.font.bold
-  },
-  bodyInput: {
-    color: theme.color.white,
-    minHeight: 74,
-    fontSize: 14,
-    lineHeight: 20,
-    fontFamily: theme.font.regular,
-    marginTop: 12,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surface,
-    paddingHorizontal: 12,
-    paddingTop: 10
-  },
-  postBtn: {
-    marginTop: 12,
-    minHeight: 50,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.teal,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  postBtnText: {
-    color: theme.color.textOnAccent,
-    fontSize: 14,
-    fontFamily: theme.font.bold
-  },
-  feedList: {
-    marginTop: 20,
-    gap: theme.layout.cardGap
-  },
-  emptyCard: {
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-    padding: 20,
-    alignItems: 'center'
-  },
-  emptyText: {
-    color: theme.color.muted,
-    fontSize: 13,
-    lineHeight: 19,
-    fontFamily: theme.font.regular,
-    textAlign: 'center'
-  },
-  postCard: {
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-    padding: 16
-  },
-  postHeader: {
-    flexDirection: 'row',
-    alignItems: 'center'
-  },
-  postAuthor: {
-    color: theme.color.white,
-    fontSize: 14,
-    fontFamily: theme.font.bold,
-    marginLeft: 6
-  },
-  tagBadge: {
-    marginLeft: 'auto',
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.tealSoft,
-    paddingHorizontal: 9,
-    paddingVertical: 3
-  },
-  tagText: {
-    color: theme.color.teal,
-    fontSize: 10,
-    fontFamily: theme.font.bold,
-    textTransform: 'capitalize'
-  },
-  postBody: {
-    color: theme.color.white,
-    fontSize: 14,
-    lineHeight: 20,
-    fontFamily: theme.font.regular,
-    marginTop: 10
-  },
-  postFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 12,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: theme.color.border
-  },
-  upvoteBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4
-  },
-  upvoteCount: {
-    color: theme.color.muted,
-    fontSize: 13,
-    fontFamily: theme.font.bold
-  },
-  noteIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5
-  },
-  noteText: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.regular
-  },
-  statusError: {
-    color: theme.color.danger,
-    fontSize: 13,
-    fontFamily: theme.font.semibold,
-    marginTop: 14,
-    textAlign: 'center'
-  },
-  pressed: {
-    opacity: 0.88
+interface CommunityIdentity {
+  firebaseUid: string;
+  email: string | null;
+  emailVerified: boolean;
+}
+
+async function authenticate(request: FastifyRequest): Promise<CommunityIdentity> {
+  const authorization = request.headers.authorization;
+  if (!authorization?.startsWith('Bearer ')) {
+    throw Object.assign(new Error('Authentication required'), {
+      statusCode: 401,
+      code: 'UNAUTHORIZED'
+    });
   }
-});
+
+  let decoded: DecodedIdToken;
+  try {
+    decoded = await createFirebaseTokenVerifier().verifyIdToken(
+      authorization.slice('Bearer '.length)
+    );
+  } catch (error) {
+    if (error instanceof FirebaseAuthUnavailableError) {
+      throw Object.assign(error, { statusCode: 503, code: 'AUTH_UNAVAILABLE' });
+    }
+    throw Object.assign(new Error('Invalid or expired Firebase token'), {
+      statusCode: 401,
+      code: 'UNAUTHORIZED'
+    });
+  }
+
+  return {
+    firebaseUid: decoded.uid,
+    email: decoded.email ?? null,
+    emailVerified: decoded.email_verified === true
+  };
+}
+
+function requireIdempotency(request: FastifyRequest): string {
+  const value = request.headers['idempotency-key'];
+  if (typeof value !== 'string') return '';
+  const key = value.trim();
+  if (key.length < 8 || key.length > 128) return '';
+  return key;
+}
+
+function idempotencyDocumentId(actorId: string, request: FastifyRequest, key: string): string {
+  return createHash('sha256')
+    .update(`${actorId}|${request.method}|${request.url}|${key}`)
+    .digest('hex');
+}
+
+function validationError(request: FastifyRequest, message: string) {
+  return {
+    error: {
+      code: 'VALIDATION_ERROR',
+      message,
+      requestId: request.id
+    }
+  };
+}
+
+export function registerCommunityRoutes(app: FastifyInstance): void {
+  app.post(
+    '/api/v1/circles/:circleId/membership-requests',
+    async (request, reply) => {
+      const identity = await authenticate(request);
+      const key = requireIdempotency(request);
+      if (!key) {
+        return reply.status(400).send(validationError(request, 'Idempotency-Key header is required'));
+      }
+      const params = CircleParamsSchema.safeParse(request.params);
+      const body = MembershipRequestBodySchema.safeParse(request.body ?? {});
+      if (!params.success || !body.success) {
+        return reply.status(400).send(validationError(request, 'Invalid membership request'));
+      }
+
+      const db = firestore();
+      const circleReference = db.collection('circles').doc(params.data.circleId);
+      const idempotencyReference = db
+        .collection('idempotency')
+        .doc(idempotencyDocumentId(identity.firebaseUid, request, key));
+      const auditReference = db.collection('audit').doc();
+      const now = new Date();
+
+      const result = await db.runTransaction(async (transaction) => {
+        const prior = await transaction.get(idempotencyReference);
+        if (prior.exists) {
+          const record = prior.data();
+          if (record?.state === 'completed') {
+            return {
+              status: record.responseStatus as number,
+              body: record.responseBody as unknown
+            };
+          }
+          throw Object.assign(new Error('The idempotent operation is already in progress'), {
+            statusCode: 409,
+            code: 'IDEMPOTENCY_IN_PROGRESS'
+          });
+        }
+
+        const circle = await transaction.get(circleReference);
+        if (!circle.exists || circle.get('status') !== 'approved') {
+          throw Object.assign(new Error('Circle not found'), {
+            statusCode: 404,
+            code: 'CIRCLE_NOT_FOUND'
+          });
+        }
+        const domain = circle.get('organizationDomain');
+        if (
+          typeof domain !== 'string' ||
+          !identity.email ||
+          !isVerifiedOrganizationEmail(identity.email, identity.emailVerified, domain)
+        ) {
+          throw Object.assign(new Error('A verified organization email is required'), {
+            statusCode: 403,
+            code: 'CIRCLE_DOMAIN_NOT_VERIFIED'
+          });
+        }
+
+        const membershipQuery = db
+          .collection('circleMemberships')
+          .where('circleId', '==', params.data.circleId)
+          .where('firebaseUid', '==', identity.firebaseUid)
+          .limit(1);
+        const existing = await transaction.get(membershipQuery);
+        const existingMembership = existing.docs[0];
+        if (existingMembership && existingMembership.get('status') !== 'rejected') {
+          throw Object.assign(new Error('Membership already requested'), {
+            statusCode: 409,
+            code: 'MEMBERSHIP_ALREADY_REQUESTED'
+          });
+        }
+
+        const membershipReference = existingMembership?.ref ?? db.collection('circleMemberships').doc();
+        const responseBody = MembershipRequestResponseSchema.parse({
+          circleId: params.data.circleId,
+          status: 'pending',
+          message: 'Membership request submitted for operator review.'
+        });
+
+        if (existingMembership) {
+          transaction.update(membershipReference, {
+            status: 'pending',
+            verificationSource: 'org_email',
+            updatedAt: now
+          });
+        } else {
+          transaction.create(membershipReference, {
+            circleId: params.data.circleId,
+            firebaseUid: identity.firebaseUid,
+            role: 'member',
+            verificationSource: 'org_email',
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now
+          });
+        }
+        transaction.create(idempotencyReference, {
+          actorId: identity.firebaseUid,
+          method: request.method,
+          path: request.url,
+          key,
+          state: 'completed',
+          responseStatus: 202,
+          responseBody,
+          createdAt: now,
+          completedAt: now
+        });
+        transaction.create(auditReference, {
+          actorId: identity.firebaseUid,
+          action: 'circle.membership_request',
+          targetType: 'circle_membership',
+          targetId: membershipReference.id,
+          requestId: request.id,
+          idempotencyKey: key,
+          outcome: 'success',
+          createdAt: now
+        });
+        return { status: 202, body: responseBody as unknown };
+      });
+
+      return reply.status(result.status).send(result.body);
+    }
+  );
+
+  app.get('/api/v1/circles/:circleId/membership-status', async (request, reply) => {
+    const identity = await authenticate(request);
+    const params = CircleParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply.status(400).send(validationError(request, 'Invalid Circle ID'));
+    }
+
+    const snapshot = await firestore()
+      .collection('circleMemberships')
+      .where('circleId', '==', params.data.circleId)
+      .where('firebaseUid', '==', identity.firebaseUid)
+      .limit(1)
+      .get();
+    const membership = snapshot.docs[0];
+    return {
+      circleId: params.data.circleId,
+      status: membership?.get('status') ?? 'not_requested'
+    };
+  });
+
+  app.get('/api/v1/circles/available', async (request) => {
+    const identity = await authenticate(request);
+    const db = firestore();
+    const circles = await db
+      .collection('circles')
+      .where('status', '==', 'approved')
+      .limit(20)
+      .get();
+
+    const memberships = await db
+      .collection('circleMemberships')
+      .where('firebaseUid', '==', identity.firebaseUid)
+      .limit(100)
+      .get();
+    const statusByCircle = new Map<string, string>();
+    for (const membership of memberships.docs) {
+      const circleId = String(membership.get('circleId'));
+      const status = String(membership.get('status'));
+      const current = statusByCircle.get(circleId);
+      if (!current || status === 'approved' || status === 'pending') {
+        statusByCircle.set(circleId, status);
+      }
+    }
+
+    const available = circles.docs.flatMap((circle) => {
+      const domain = circle.get('organizationDomain');
+      if (
+        typeof domain !== 'string' ||
+        !identity.email ||
+        !isVerifiedOrganizationEmail(identity.email, identity.emailVerified, domain)
+      ) {
+        return [];
+      }
+      return [{
+        circleId: circle.id,
+        name: String(circle.get('name') ?? ''),
+        membershipStatus: statusByCircle.get(circle.id) ?? 'not_requested'
+      }];
+    });
+
+    return AvailableCirclesResponseSchema.parse({ circles: available });
+  });
+}
