@@ -38,15 +38,15 @@ A pool is represented separately from individual bookings:
 - `RidePool`: route corridor, departure window, seat count, women-only policy, matching state, and capacity.
 - `PoolBooking`: rider ID, pool ID, per-rider pickup/dropoff, fare share, independent cancellation/refund state, pickup confirmation, and a per-rider state machine.
 
-The pool is never a shortcut around women-only eligibility or server-authoritative ride transitions. Pool capacity is enforced in Firestore rules and joins are transactional; independent rider cancellation/refund state remains gated.
+The pool is never a shortcut around women-only eligibility or server-authoritative ride transitions. Client pool mutations are disabled until server-side eligibility, capacity, and audit enforcement are implemented; independent rider cancellation/refund state remains gated.
 
 ### Group chat
 
-Per-ride group chat is implemented client-side in Firestore (`rideRequests/{rideId}/messages`), readable only by ride participants, with body length limits in rules. It is separate from the public community feed and closes with the ride. Direct messages, moderation tooling, and retention policy remain gated work.
+Legacy per-ride group chat code uses Firestore (`rideRequests/{rideId}/messages`), but client writes are disabled and reads are limited to ride participants. It is separate from the public community feed. Direct messages, moderation tooling, and retention policy remain gated work.
 
 ### Live ride location
 
-Captains publish device coordinates to `rideRequests/{rideId}/liveLocation/current` during a trip; riders subscribe and render the position on the map. Rules allow writes only from the assigned captain and only while a ride exists. This is a captain-driven feature: no fleet, dispatch, or operator monitoring exists.
+Legacy captain location code targets `rideRequests/{rideId}/liveLocation/current`, but client publishing is disabled. A server-authoritative ride lifecycle, participant-bound privacy, retention controls, and operator monitoring are prerequisites.
 
 ### Verification layers
 
@@ -147,6 +147,10 @@ Fare estimates use Google Routes road distance and a fixed ₹11/km formula when
 Pilot/demo mode is environment-controlled. It must not expose simulated rides or payments as production trips. Payments remain disabled for the initial pilot. Ride creation is disabled until an operator agreement and dispatch capacity are marked approved. If payments are approved later, Razorpay test/sandbox mode and then production reconciliation will require separate implementation and security review. No real paid ride can be confirmed in this build.
 
 A startup validation schema rejects missing required configuration. Server-only secrets must never be prefixed or bundled for Expo.
+
+The rider/captain UI still contains legacy Firebase client mutation code, but those ride, pool, live-location, chat, and SOS writes now fail closed in the client and Firestore rules. Captain profiles are read-only to clients and require operator-managed approval claims. The API's `/api/v1/demo/rides` endpoints use an in-memory repository and do not share ride records or captain transitions. This is not a booking path; re-enable these actions only after durable server-side persistence, authentication, validation, idempotency, audit coverage, and end-to-end status streaming are implemented and security-reviewed.
+
+Mobile API requests use `API_URL` when configured. Expo development can derive the API host from its LAN host; native builds without a reachable development host require an explicit HTTP(S) `API_URL`. The app does not ship a localhost default that would silently target the device itself.
 
 ## 5. Shared data model
 
@@ -337,13 +341,7 @@ Optimistic UI is limited to reversible, non-safety-critical interactions. State-
 
 ## 12. Demo and live modes
 
-Demo mode must support a complete faculty demonstration:
-
-- seeded demo operator and clearly identified demo captains;
-- a route-following captain simulator that updates explicit demo process state only; no live RTDB location or Redis dependency is used;
-- visible persistent `Demo` banner in rider and driver variants;
-- Razorpay integration is optional and deferred; no payment/order flow or real charge capability exists in the pilot;
-- seeded contacts, trip share, SOS case, and on-call queue demonstrations.
+Demo mode keeps ride, captain, pool, live-location, chat, and SOS state changes disabled. A preview must not write simulated trips into the configured Firebase project or imply captain dispatch, emergency escalation, or payment.
 
 LIVE mode is blocked in the current software. An operator agreement or environment flag alone cannot enable live dispatch or payment. Real service requires implementation, security review, citywide supply and staffed operations, plus explicit launch approval.
 
@@ -434,7 +432,7 @@ Firestore and Realtime Database are configured in one pilot Firebase project; em
 4. Security rules, emulator tests, retention/deletion, and operator drills
 5. Hardening and 3000-user load/cost gates
 
-Ride request/accept, ride chat, women-only pooling, nickname community, and captain location are implemented client-side through Firestore with rules-based authorization. Automated matching, payments, Gemini pickup ranking, dispatch, operator SOS escalation, and moderation tooling remain excluded. See `FIREBASE_PHASE1_PILOT.md` for rollout, data, security, and capacity details.
+Ride request/accept, ride chat, women-only pooling, captain location, and SOS client mutation paths are fail-closed; Firestore rules deny client state changes. Captain eligibility cannot be self-asserted and needs operator-managed approval. Automated matching, payments, Gemini pickup ranking, dispatch, operator SOS escalation, and moderation tooling remain excluded. See `FIREBASE_PHASE1_PILOT.md` for rollout, data, security, and capacity details.
 
 ## 20. Approved pilot decisions
 

@@ -1,5 +1,6 @@
 import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { getFirestoreDb } from './client';
+import { assertClientRideWritesDisabled } from './rideWritePolicy';
 
 const CASES = 'sosCases';
 
@@ -10,6 +11,7 @@ export interface SOSInput {
 }
 
 export async function createSOSCase(input: SOSInput): Promise<string> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   const ref = await addDoc(collection(db, CASES), {
     userId: input.userId,
@@ -22,6 +24,7 @@ export async function createSOSCase(input: SOSInput): Promise<string> {
 }
 
 export async function resolveSOSCase(caseId: string): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await updateDoc(doc(db, CASES, caseId), {
     status: 'RESOLVED',

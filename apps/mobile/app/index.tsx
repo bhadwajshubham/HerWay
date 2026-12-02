@@ -1,33 +1,67 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  Briefcase,
   Building2,
-  CarFront,
-  GraduationCap,
+  ChevronRight,
   Home,
+  KeyRound,
   MapPin,
-  MoreHorizontal,
   Search,
-  Share2,
   ShieldCheck,
   Siren,
+  Star,
   UserRound
 } from 'lucide-react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { theme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
+import { OpenStreetMap } from '../src/components/OpenStreetMap';
 import { getActiveRideId } from '../src/firebase/activeRide';
 import { subscribeRide, type RideWithPin } from '../src/firebase/rides';
 import { useIdentity } from '../src/firebase/useIdentity';
 
-const quickActions = [
-  { label: 'Home', detail: 'Saved place', Icon: Home },
-  { label: 'Work', detail: 'Mindspace / HITEC', Icon: Briefcase },
-  { label: 'Campus', detail: 'Partner campus', Icon: GraduationCap },
-  { label: 'More', detail: 'Browse', Icon: MoreHorizontal }
+const SAVED_SANCTUARIES = [
+  {
+    id: 'gachibowli',
+    title: 'Gachibowli Office',
+    subtitle: 'DLF / Financial District, Hyderabad',
+    lat: 17.4401,
+    lon: 78.3489,
+    Icon: Building2
+  },
+  {
+    id: 'madhapur',
+    title: 'Madhapur Home',
+    subtitle: 'Ayyappa Society / Metro Corridor',
+    lat: 17.4486,
+    lon: 78.3908,
+    Icon: Home
+  },
+  {
+    id: 'jubilee',
+    title: 'Jubilee Hills',
+    subtitle: 'Road No. 36 / Check Post',
+    lat: 17.4326,
+    lon: 78.4071,
+    Icon: MapPin
+  },
+  {
+    id: 'rgia',
+    title: 'RGIA Airport',
+    subtitle: 'Shamshabad Terminal Drop',
+    lat: 17.2403,
+    lon: 78.4294,
+    Icon: Star
+  }
 ] as const;
+
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
 
 export default function Index() {
   const router = useRouter();
@@ -65,16 +99,26 @@ export default function Index() {
     );
   }, [activeRideId]);
 
+  const firstName = identity.ready
+    ? identity.displayName.trim().split(/\s+/)[0] || 'Commuter'
+    : '';
+  const avatarInitial = firstName ? firstName.charAt(0).toUpperCase() : '';
+
   const showPinOnHome = Boolean(
     activeRide && (activeRide.status === 'DRIVER_ACCEPTED' || activeRide.status === 'ARRIVED')
   );
 
-  const openTripCard = () => {
-    if (activeRide) {
-      router.push({ pathname: '/trip-live', params: { rideId: activeRide.rideId } });
-      return;
-    }
-    router.push('/destination');
+  const openOneTapRide = (place: (typeof SAVED_SANCTUARIES)[number]) => {
+    router.push({
+      pathname: '/ride-options',
+      params: {
+        destination: place.title,
+        lat: String(place.lat),
+        lon: String(place.lon),
+        pickupMode: 'hitec',
+        tier: 'calm'
+      }
+    });
   };
 
   return (
@@ -84,161 +128,188 @@ export default function Index() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.greeting}>
-              {identity.ready ? `Welcome back, ${identity.displayName}` : 'Welcome back'}
-            </Text>
-            <Text accessibilityRole="header" style={styles.brandTitle}>
+        {/* 1. Minimal Concierge Header */}
+        <View style={styles.topHeader}>
+          <View style={styles.brandRow}>
+            <Text accessibilityRole="header" style={styles.brandWordmark}>
               HerWay
             </Text>
+            <View style={styles.locationPill}>
+              <View style={styles.liveDot} />
+              <Text style={styles.locationText}>HITEC City, Hyd</Text>
+            </View>
           </View>
-          {identity.ready ? (
+
+          <View style={styles.headerRight}>
             <SpringPressable
-              onPress={() => router.push('/community')}
+              onPress={() => router.push('/safety')}
               accessibilityRole="button"
-              accessibilityLabel="Open community"
-              style={({ pressed }) => [styles.circleBadge, pressed && styles.pressed]}
+              accessibilityLabel="Open Safety SOS"
+              style={({ pressed }) => [styles.sosPill, pressed && styles.pressed]}
             >
-              <Text style={styles.circleBadgeText}>CIRCLE</Text>
+              <Siren size={13} color={theme.color.sos} />
+              <Text style={styles.sosText}>SOS</Text>
             </SpringPressable>
-          ) : (
+
             <SpringPressable
-              onPress={() => router.push('/auth')}
+              onPress={() => router.push(identity.ready ? '/profile' : '/auth')}
               accessibilityRole="button"
-              accessibilityLabel="Sign in to HerWay"
-              style={({ pressed }) => [styles.signInBadge, pressed && styles.pressed]}
+              accessibilityLabel={identity.ready ? 'Open profile' : 'Sign in'}
+              style={({ pressed }) => [styles.avatarButton, pressed && styles.pressed]}
             >
-              <Text style={styles.signInBadgeText}>SIGN IN</Text>
+              {avatarInitial ? (
+                <Text style={styles.avatarLetter}>{avatarInitial}</Text>
+              ) : (
+                <UserRound size={17} color={theme.color.blush} />
+              )}
+              {identity.ready ? <View style={styles.avatarVerifiedDot} /> : null}
             </SpringPressable>
-          )}
+          </View>
         </View>
 
-        <Text accessibilityRole="header" style={styles.heroHeadline}>
-          Where are you{`\n`}going?
-        </Text>
+        {/* 2. Calm Editorial Greeting */}
+        <View style={styles.greetingBlock}>
+          <Text numberOfLines={1} style={styles.greetingTitle}>
+            {getTimeGreeting()}
+            {firstName ? `, ${firstName}` : ''}
+          </Text>
+          <View style={styles.statusSubRow}>
+            <View style={styles.amberDot} />
+            <Text style={styles.statusSubText}>
+              Preview mode · Live captain dispatch is not enabled
+            </Text>
+          </View>
+        </View>
 
+        <View style={styles.mapHero}>
+          <OpenStreetMap
+            height={210}
+            latitude={17.4435}
+            longitude={78.3772}
+            label="HITEC City map preview"
+          />
+          <View style={styles.mapLocationBadge}>
+            <MapPin size={15} color={theme.color.primary} />
+            <View>
+              <Text style={styles.mapLocationTitle}>HYDERABAD</Text>
+              <Text style={styles.mapLocationSubtitle}>HITEC City · Preview area</Text>
+            </View>
+          </View>
+          <View style={styles.mapStatusBadge}>
+            <View style={styles.mapStatusDot} />
+            <Text style={styles.mapStatusText}>Map preview · no live driver availability</Text>
+          </View>
+        </View>
+
+        {/* 3. Active demo ride card */}
+        {activeRide ? (
+          <SpringPressable
+            onPress={() =>
+              router.push({ pathname: '/trip-live', params: { rideId: activeRide.rideId } })
+            }
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.activeRideCard, pressed && styles.pressed]}
+          >
+            <View style={styles.activeRideTop}>
+              <View style={styles.activeBadge}>
+                <View style={styles.liveDot} />
+                <Text style={styles.activeBadgeText}>
+                  {activeRide.status.replace('_', ' ')}
+                </Text>
+              </View>
+              <Text style={styles.activeOpenText}>Open demo trip →</Text>
+            </View>
+            <Text numberOfLines={1} style={styles.activeRouteText}>
+              {activeRide.pickup} → {activeRide.dropoff}
+            </Text>
+            {showPinOnHome ? (
+              <View style={styles.activePinPill}>
+                <KeyRound size={13} color={theme.color.safe} />
+                <Text style={styles.activePinText}>Start PIN {activeRide.startPin}</Text>
+              </View>
+            ) : null}
+          </SpringPressable>
+        ) : null}
+
+        {/* 4. Hero Destination Trigger Card */}
         <SpringPressable
           onPress={() => router.push('/destination')}
           accessibilityRole="button"
-          accessibilityLabel="Choose destination"
-          style={({ pressed }) => [styles.searchBox, pressed && styles.searchBoxPressed]}
+          accessibilityLabel="Where to"
+          style={({ pressed }) => [styles.heroSearchCard, pressed && styles.pressed]}
         >
-          <Search size={19} color={theme.color.teal} />
-          <Text style={styles.searchPlaceholder}>Search destination or office corridor</Text>
-        </SpringPressable>
-
-        <View style={styles.quickRow}>
-          {quickActions.map((action) => (
-            <SpringPressable
-              key={action.label}
-              onPress={() => router.push('/destination')}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.quickItem, pressed && styles.pressed]}
-            >
-              <View style={styles.quickIconWrap}>
-                <action.Icon size={21} color={theme.color.teal} />
-              </View>
-              <Text numberOfLines={1} style={styles.quickLabel}>
-                {action.label}
-              </Text>
-              <Text numberOfLines={1} style={styles.quickDetail}>
-                {action.detail}
-              </Text>
-            </SpringPressable>
-          ))}
-        </View>
-
-        <SpringPressable
-          onPress={openTripCard}
-          accessibilityRole="button"
-          style={({ pressed }) => [
-            styles.tripCard,
-            activeRide && styles.tripCardActive,
-            pressed && styles.pressed
-          ]}
-        >
-          <View style={styles.tripCardRow}>
-            <View style={styles.tripCopy}>
-              <Text style={styles.tripTitle}>
-                {activeRide
-                  ? `Active ride · ${activeRide.status.replace('_', ' ')}`
-                  : 'Live trip & PIN'}
-              </Text>
-              <Text numberOfLines={1} style={styles.tripSub}>
-                {activeRide
-                  ? showPinOnHome
-                    ? `${activeRide.dropoff} · Start PIN ${activeRide.startPin}`
-                    : `${activeRide.pickup} → ${activeRide.dropoff}`
-                  : 'No active trip · Tap to book a women-only ride'}
-              </Text>
-            </View>
-            <View style={styles.tripPinIcon}>
-              <MapPin size={22} color={theme.color.textOnAccent} />
-            </View>
+          <View style={styles.heroSearchIcon}>
+            <Search size={20} color={theme.color.primary} />
+          </View>
+          <View style={styles.heroSearchCopy}>
+            <Text style={styles.heroSearchTitle}>Where to?</Text>
+            <Text style={styles.heroSearchSub}>Choose destination & book women-only ride</Text>
+          </View>
+          <View style={styles.heroArrowBtn}>
+            <ChevronRight size={18} color={theme.color.primary} />
           </View>
         </SpringPressable>
 
-        <Text style={styles.sectionTitle}>Commute & safety</Text>
-
-        <View style={styles.grid}>
-          <SpringPressable
-            onPress={() => router.push('/ride-share')}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.tileCard, pressed && styles.pressed]}
-          >
-            <Share2 size={20} color={theme.color.teal} />
-            <Text style={styles.tileTitle}>Daily commute pool</Text>
-            <Text style={styles.tileSub}>Carpool & scooty shifts</Text>
-          </SpringPressable>
-
-          <SpringPressable
-            onPress={() => router.push('/safety')}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.tileCard, pressed && styles.pressed]}
-          >
-            <Siren size={20} color={theme.color.orange} />
-            <Text style={styles.tileTitle}>Safety & SOS</Text>
-            <Text style={styles.tileSub}>112 dialer & SOS log</Text>
-          </SpringPressable>
-
-          <SpringPressable
-            onPress={() => router.push('/work-circle')}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.tileCard, pressed && styles.pressed]}
-          >
-            <Building2 size={20} color={theme.color.teal} />
-            <Text style={styles.tileTitle}>Work Circle</Text>
-            <Text style={styles.tileSub}>Verified company access</Text>
-          </SpringPressable>
-
-          <SpringPressable
-            onPress={() => router.push('/captain')}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.tileCard, pressed && styles.pressed]}
-          >
-            <CarFront size={20} color={theme.color.orange} />
-            <Text style={styles.tileTitle}>Drive with HerWay</Text>
-            <Text style={styles.tileSub}>Captain dispatch & PIN</Text>
-          </SpringPressable>
-
-          <SpringPressable
-            onPress={() => router.push('/profile')}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.tileCard, styles.fullTile, pressed && styles.pressed]}
-          >
-            <UserRound size={20} color={theme.color.teal} />
-            <Text style={styles.tileTitle}>My profile & account</Text>
-            <Text style={styles.tileSub}>Preferences, verification, and session</Text>
-          </SpringPressable>
+        {/* 5. Frequent destinations */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionEyebrow}>FREQUENT DESTINATIONS</Text>
+          <Text style={styles.sectionHint}>1-Tap Ride</Text>
         </View>
 
-        <View style={styles.assuranceBanner}>
-          <ShieldCheck size={20} color={theme.color.teal} />
-          <Text style={styles.assuranceText}>
-            Women-only commute pooling and ride requests with PIN verification and live route
-            monitoring.
-          </Text>
+        <View style={styles.sanctuaryList}>
+          {SAVED_SANCTUARIES.map((place) => {
+            const Icon = place.Icon;
+            return (
+              <SpringPressable
+                key={place.id}
+                onPress={() => openOneTapRide(place)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.sanctuaryCard, pressed && styles.pressed]}
+              >
+                <View style={styles.sanctuaryIconWrap}>
+                  <Icon size={18} color={theme.color.primary} />
+                </View>
+                <View style={styles.sanctuaryCopy}>
+                  <Text numberOfLines={1} style={styles.sanctuaryTitle}>
+                    {place.title}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.sanctuarySub}>
+                    {place.subtitle}
+                  </Text>
+                </View>
+                <ChevronRight size={16} color={theme.color.muted} />
+              </SpringPressable>
+            );
+          })}
+        </View>
+
+        {/* 6. Safety information */}
+        <View style={styles.shieldCard}>
+          <View style={styles.shieldRow}>
+            <View style={styles.shieldIconSafe}>
+              <KeyRound size={17} color={theme.color.safe} />
+            </View>
+            <View style={styles.shieldCopy}>
+              <Text style={styles.shieldTitle}>4-Digit Start PIN</Text>
+              <Text style={styles.shieldSub}>Trip starts only after your PIN matches</Text>
+            </View>
+            <View style={styles.safePill}>
+              <Text style={styles.safePillText}>Active</Text>
+            </View>
+          </View>
+
+          <View style={styles.shieldDivider} />
+
+          <View style={styles.shieldRow}>
+            <View style={styles.shieldIconBrand}>
+              <ShieldCheck size={17} color={theme.color.blush} />
+            </View>
+            <View style={styles.shieldCopy}>
+              <Text style={styles.shieldTitle}>Verified Women Captains</Text>
+              <Text style={styles.shieldSub}>100% women-only fleet ? 0% commission</Text>
+            </View>
+            <Text style={styles.guaranteedText}>Enforced</Text>
+          </View>
         </View>
       </ScrollView>
 
@@ -256,212 +327,391 @@ const styles = StyleSheet.create({
     width: '100%'
   },
   content: {
-    width: '100%',
     paddingHorizontal: theme.layout.screenPadding,
-    paddingTop: 16,
-    paddingBottom: 112
+    paddingTop: 14,
+    paddingBottom: 108,
+    gap: 20
   },
-  headerRow: {
+  topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between'
   },
-  greeting: {
-    color: theme.color.muted,
-    fontSize: 13,
-    fontFamily: theme.font.regular
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
   },
-  brandTitle: {
-    color: theme.color.teal,
+  brandWordmark: {
+    color: theme.color.white,
+    fontSize: 22,
+    fontFamily: theme.font.bold,
+    letterSpacing: -0.6
+  },
+  locationPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.surfaceRaised
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: theme.color.safe
+  },
+  locationText: {
+    color: theme.color.textSecondary,
+    fontSize: 11,
+    fontFamily: theme.font.semibold
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+  sosPill: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.sosSoft,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5
+  },
+  sosText: {
+    color: theme.color.sos,
+    fontSize: 11,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.5
+  },
+  avatarButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: theme.color.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  avatarLetter: {
+    color: theme.color.blush,
+    fontSize: 15,
+    fontFamily: theme.font.bold
+  },
+  avatarVerifiedDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    backgroundColor: theme.color.safe,
+    borderWidth: 2,
+    borderColor: theme.color.surface
+  },
+  greetingBlock: {
+    gap: 6
+  },
+  greetingTitle: {
+    color: theme.color.white,
     fontSize: 28,
     lineHeight: 34,
     fontFamily: theme.font.bold,
-    marginTop: 2
+    letterSpacing: -0.7
   },
-  circleBadge: {
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.tealSoft,
+  mapHero: {
+    position: 'relative',
+    borderRadius: theme.radius.xl,
+    overflow: 'hidden'
+  },
+  mapLocationBadge: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
-    paddingHorizontal: 12,
+    borderColor: theme.color.border,
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  mapLocationTitle: {
+    color: theme.color.primary,
+    fontSize: 9,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.8
+  },
+  mapLocationSubtitle: {
+    color: theme.color.ink,
+    fontSize: 12,
+    fontFamily: theme.font.semibold,
+    marginTop: 1
+  },
+  mapStatusBadge: {
+    position: 'absolute',
+    bottom: 12,
+    left: 12,
+    right: 104,
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(29, 41, 37, 0.88)',
+    paddingHorizontal: 10,
     paddingVertical: 6
   },
-  circleBadgeText: {
-    color: theme.color.teal,
-    fontSize: 11,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.6
+  mapStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: theme.color.warning
   },
-  signInBadge: {
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.teal,
-    paddingHorizontal: 14,
-    paddingVertical: 7
-  },
-  signInBadgeText: {
-    color: theme.color.textOnAccent,
-    fontSize: 11,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.6
-  },
-  heroHeadline: {
-    color: theme.color.white,
-    fontSize: 36,
-    lineHeight: 42,
-    fontFamily: theme.font.bold,
-    letterSpacing: -0.6,
-    marginTop: 24
-  },
-  searchBox: {
-    minHeight: 58,
-    marginTop: 16,
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    gap: 10
-  },
-  searchBoxPressed: {
-    borderColor: theme.color.teal
-  },
-  searchPlaceholder: {
-    color: theme.color.white,
-    fontSize: 15,
-    fontFamily: theme.font.semibold,
-    flex: 1
-  },
-  quickRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 18
-  },
-  quickItem: {
-    alignItems: 'center',
-    flex: 1
-  },
-  quickIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  quickLabel: {
-    color: theme.color.white,
-    fontSize: 12,
-    fontFamily: theme.font.bold,
-    marginTop: 7
-  },
-  quickDetail: {
-    color: theme.color.muted,
+  mapStatusText: {
+    flexShrink: 1,
+    color: theme.color.textOnSos,
     fontSize: 10,
-    fontFamily: theme.font.regular,
-    marginTop: 2
+    fontFamily: theme.font.semibold
   },
-  tripCard: {
-    marginTop: 22,
+  statusSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7
+  },
+  amberDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: theme.color.primary
+  },
+  statusSubText: {
+    color: theme.color.textSecondary,
+    fontSize: 13,
+    fontFamily: theme.font.regular,
+    flex: 1
+  },
+  activeRideCard: {
     borderRadius: theme.radius.xl,
     backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
-    borderColor: theme.color.border,
-    padding: 16
+    borderColor: theme.color.primaryBorder,
+    padding: 16,
+    gap: 8,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    elevation: 3
   },
-  tripCardActive: {
-    borderColor: theme.color.teal,
-    backgroundColor: theme.color.tealSoft
-  },
-  tripCardRow: {
+  activeRideTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12
+    justifyContent: 'space-between'
   },
-  tripCopy: {
-    flex: 1
+  activeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.safeSoft
   },
-  tripTitle: {
-    color: theme.color.white,
-    fontSize: 16,
+  activeBadgeText: {
+    color: theme.color.safe,
+    fontSize: 11,
     fontFamily: theme.font.bold
   },
-  tripSub: {
-    color: theme.color.muted,
+  activeOpenText: {
+    color: theme.color.primary,
     fontSize: 12,
-    fontFamily: theme.font.regular,
-    marginTop: 4
+    fontFamily: theme.font.bold
   },
-  tripPinIcon: {
+  activeRouteText: {
+    color: theme.color.white,
+    fontSize: 15,
+    fontFamily: theme.font.bold
+  },
+  activePinPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.surfaceElevated
+  },
+  activePinText: {
+    color: theme.color.safe,
+    fontSize: 12,
+    fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums']
+  },
+  heroSearchCard: {
+    borderRadius: theme.radius.xl,
+    backgroundColor: theme.color.surfaceRaised,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.08,
+    shadowRadius: 20,
+    elevation: 4
+  },
+  heroSearchIcon: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: theme.color.teal,
+    backgroundColor: theme.color.primarySoft,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  sectionTitle: {
+  heroSearchCopy: {
+    flex: 1
+  },
+  heroSearchTitle: {
     color: theme.color.white,
     fontSize: 17,
     fontFamily: theme.font.bold,
-    marginTop: 24,
-    marginBottom: 12
+    letterSpacing: -0.3
   },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.layout.cardGap
-  },
-  tileCard: {
-    width: '48.2%',
-    minHeight: 84,
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 12
-  },
-  fullTile: {
-    width: '100%'
-  },
-  tileTitle: {
-    color: theme.color.white,
-    fontSize: 14,
-    fontFamily: theme.font.bold,
-    marginTop: 8
-  },
-  tileSub: {
+  heroSearchSub: {
     color: theme.color.muted,
-    fontSize: 11,
+    fontSize: 12,
     fontFamily: theme.font.regular,
     marginTop: 2
   },
-  assuranceBanner: {
-    marginTop: 16,
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.tealSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.3)',
-    padding: 14,
+  heroArrowBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: theme.color.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  sectionHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    paddingHorizontal: 2
+  },
+  sectionEyebrow: {
+    color: theme.color.textSecondary,
+    fontSize: 11,
+    fontFamily: theme.font.bold,
+    letterSpacing: 1
+  },
+  sectionHint: {
+    color: theme.color.primary,
+    fontSize: 11,
+    fontFamily: theme.font.bold
+  },
+  sanctuaryList: {
     gap: 10
   },
-  assuranceText: {
-    flex: 1,
+  sanctuaryCard: {
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.surfaceRaised,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13
+  },
+  sanctuaryIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: theme.color.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  sanctuaryCopy: {
+    flex: 1
+  },
+  sanctuaryTitle: {
     color: theme.color.white,
+    fontSize: 15,
+    fontFamily: theme.font.semibold
+  },
+  sanctuarySub: {
+    color: theme.color.muted,
     fontSize: 12,
-    lineHeight: 18,
+    fontFamily: theme.font.regular,
+    marginTop: 2
+  },
+  shieldCard: {
+    borderRadius: theme.radius.xl,
+    backgroundColor: theme.color.surfaceRaised,
+    padding: 16,
+    gap: 14
+  },
+  shieldRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12
+  },
+  shieldIconSafe: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.color.safeSoft,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  shieldIconBrand: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.color.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  shieldCopy: {
+    flex: 1
+  },
+  shieldTitle: {
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.semibold
+  },
+  shieldSub: {
+    color: theme.color.muted,
+    fontSize: 12,
+    fontFamily: theme.font.regular,
+    marginTop: 1
+  },
+  shieldDivider: {
+    height: 1,
+    backgroundColor: theme.color.borderSubtle
+  },
+  safePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.safeSoft
+  },
+  safePillText: {
+    color: theme.color.safe,
+    fontSize: 11,
+    fontFamily: theme.font.bold
+  },
+  guaranteedText: {
+    color: theme.color.blush,
+    fontSize: 11,
     fontFamily: theme.font.semibold
   },
   pressed: {
-    opacity: 0.88
+    opacity: 0.85
   }
 });

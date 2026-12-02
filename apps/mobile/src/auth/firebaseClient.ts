@@ -2,10 +2,14 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   GoogleAuthProvider as WebGoogleAuthProvider,
+  RecaptchaVerifier,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
+  signInWithPopup,
+  signInWithRedirect,
   updateProfile,
   type UserCredential
 } from 'firebase/auth';
@@ -27,6 +31,13 @@ export class FirebaseOtpUnavailableError extends Error {
   constructor(message = 'Firebase sign-in is not configured for this build') {
     super(message);
     this.name = 'FirebaseOtpUnavailableError';
+  }
+}
+
+export class GoogleRedirectStartedError extends Error {
+  constructor() {
+    super('Redirecting to Google sign-in...');
+    this.name = 'GoogleRedirectStartedError';
   }
 }
 
@@ -114,11 +125,30 @@ export function firebaseAuthFailureMessage(kind: FirebaseAuthFailureKind): strin
 }
 
 export function firebaseAuthErrorDetail(error: unknown): string {
+  if (error instanceof FirebaseOtpUnavailableError) {
+    return error.message;
+  }
   const code =
     typeof (error as { code?: unknown })?.code === 'string'
       ? (error as { code: string }).code
       : '';
+  const host =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'this domain';
+
   switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Domain "${host}" is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+    case 'auth/billing-not-enabled':
+      return 'Phone SMS requires Firebase Blaze billing or a test phone number in Firebase Console -> Authentication -> Sign-in method -> Phone.';
+    case 'auth/operation-not-allowed':
+      return 'Enable this sign-in provider in Firebase Console -> Authentication -> Sign-in method.';
+    case 'auth/captcha-check-failed':
+    case 'auth/invalid-app-credential':
+      return `reCAPTCHA check failed on "${host}". Add this domain to Firebase Authorized domains and retry.`;
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Wait a minute or use a Firebase test phone number.';
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Switch to Sign in.';
     case 'auth/weak-password':
@@ -129,10 +159,16 @@ export function firebaseAuthErrorDetail(error: unknown): string {
     case 'auth/wrong-password':
     case 'auth/user-not-found':
       return 'Incorrect email or password. Try again or create a new account.';
-    case 'auth/operation-not-allowed':
-      return 'Enable this provider in Firebase Console -> Authentication -> Sign-in method.';
-    default:
-      return firebaseAuthFailureMessage(classifyFirebaseAuthError(error));
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in window was closed before completing.';
+    case 'auth/invalid-phone-number':
+      return 'Enter a valid 10-digit Indian mobile number (or full +country code).';
+    case 'auth/invalid-verification-code':
+      return 'That 6-digit OTP is incorrect. Check the code and try again.';
+    default: {
+      const base = firebaseAuthFailureMessage(classifyFirebaseAuthError(error));
+      return code ? `${base} (${code})` : base;
+    }
   }
 }
 
@@ -164,6 +200,17 @@ export async function createEmailAccount(
   return credential;
 }
 
+export async function completeWebGoogleRedirect(): Promise<UserCredential | null> {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFirebaseConfigured()) {
+    return null;
+  }
+  try {
+    return await getRedirectResult(getFirebaseAuth());
+  } catch {
+    return null;
+  }
+}
+
 function resolveWebClientId(): string | undefined {
   const extra = Constants.expoConfig?.extra as { firebaseWebClientId?: string } | undefined;
   const id = extra?.firebaseWebClientId?.trim();
@@ -180,45 +227,79 @@ export function createFirebaseGoogleProvider(): GoogleAuthProvider {
       const auth = getFirebaseAuth();
 
       if (Platform.OS !== 'web') {
-        const { GoogleSignin } = await import('@react-native-google-signin/google-signin');
-        const webClientId = resolveWebClientId();
-        GoogleSignin.configure(webClientId ? { webClientId } : undefined);
-        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-        const signInResponse = await GoogleSignin.signIn();
-        const idToken = signInResponse.data?.idToken;
-        if (!idToken) {
-          throw Object.assign(new Error('Google sign-in did not return an ID token'), {
-            code: 'auth/user-cancelled'
-          });
+        try {
+          const { GoogleSignin } = await import('@react-native-google-signin/google-signin');
+          const webClientId = resolveWebClientId();
+          GoogleSignin.configure(webClientId ? { webClientId } : undefined);
+          await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+          const signInResponse = await GoogleSignin.signIn();
+          const idToken = signInResponse.data?.idToken;
+          if (!idToken) {
+            throw Object.assign(new Error('Google sign-in did not return an ID token'), {
+              code: 'auth/user-cancelled'
+            });
+          }
+          return signInWithCredential(auth, WebGoogleAuthProvider.credential(idToken));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('RNGoogleSignin') || msg.includes('TurboModule')) {
+            throw new FirebaseOtpUnavailableError(
+              'Google Sign-In requires the standalone Android APK or Web app (not Expo Go). Use Email sign-in here.'
+            );
+          }
+          throw err;
         }
-        return signInWithCredential(auth, WebGoogleAuthProvider.credential(idToken));
       }
 
       if (typeof window === 'undefined') {
         throw new FirebaseOtpUnavailableError();
       }
-      const { signInWithPopup, signInWithRedirect, getRedirectResult } = await import(
-        'firebase/auth'
-      );
 
-      const redirectResult = await getRedirectResult(auth);
-      if (redirectResult) return redirectResult;
+      const provider = new WebGoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
 
+      // Call signInWithPopup immediately inside the user click gesture (no prior await)
       try {
-        return await signInWithPopup(auth, new WebGoogleAuthProvider());
+        return await signInWithPopup(auth, provider);
       } catch (error) {
         const code =
           typeof (error as { code?: unknown }).code === 'string'
             ? (error as { code: string }).code
             : '';
-        if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
-          await signInWithRedirect(auth, new WebGoogleAuthProvider());
-          throw new Error('Google sign-in redirect started');
+        if (
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment'
+        ) {
+          await signInWithRedirect(auth, provider);
+          throw new GoogleRedirectStartedError();
         }
         throw error;
       }
     }
   };
+}
+
+let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
+
+function resetWebRecaptcha(containerId: string): void {
+  if (activeRecaptchaVerifier) {
+    try {
+      activeRecaptchaVerifier.clear();
+    } catch {
+      // Ignore cleanup errors
+    }
+    activeRecaptchaVerifier = null;
+  }
+  if (typeof document !== 'undefined') {
+    let container = document.getElementById(containerId);
+    if (!container) {
+      container = document.createElement('div');
+      container.id = containerId;
+      document.body.appendChild(container);
+    } else {
+      container.innerHTML = '';
+    }
+  }
 }
 
 export function createFirebaseOtpProvider(recaptchaContainerId?: string): PhoneOtpProvider {
@@ -229,45 +310,58 @@ export function createFirebaseOtpProvider(recaptchaContainerId?: string): PhoneO
       }
 
       if (Platform.OS !== 'web') {
-        const nativeAuthModule = await import('@react-native-firebase/auth');
-        const rnfbAuth =
-          typeof nativeAuthModule.getAuth === 'function'
-            ? nativeAuthModule.getAuth()
-            : (nativeAuthModule as unknown as { default?: () => ReturnType<typeof nativeAuthModule.getAuth> }).default?.();
-        if (!rnfbAuth) {
-          throw new FirebaseOtpUnavailableError();
-        }
-        const confirmation = await nativeAuthModule.signInWithPhoneNumber(rnfbAuth, phoneE164);
-        return {
-          async confirm(code: string) {
-            const cred = await confirmation.confirm(code);
-            if (!cred?.user) {
-              throw Object.assign(new Error('Phone code verification failed'), {
-                code: 'auth/invalid-verification-code'
-              });
-            }
-            const idToken = await cred.user.getIdToken();
-            return {
-              user: {
-                getIdToken: async () => idToken
-              }
-            };
+        try {
+          const nativeAuthModule = await import('@react-native-firebase/auth');
+          const rnfbAuth =
+            typeof nativeAuthModule.getAuth === 'function'
+              ? nativeAuthModule.getAuth()
+              : (
+                  nativeAuthModule as unknown as {
+                    default?: () => ReturnType<typeof nativeAuthModule.getAuth>;
+                  }
+                ).default?.();
+          if (!rnfbAuth) {
+            throw new FirebaseOtpUnavailableError(
+              'Phone OTP requires the standalone Android APK or Web app (not Expo Go). Use Email sign-in here.'
+            );
           }
-        };
+          const confirmation = await nativeAuthModule.signInWithPhoneNumber(rnfbAuth, phoneE164);
+          return {
+            async confirm(code: string) {
+              const cred = await confirmation.confirm(code);
+              if (!cred?.user) {
+                throw Object.assign(new Error('Phone code verification failed'), {
+                  code: 'auth/invalid-verification-code'
+                });
+              }
+              const idToken = await cred.user.getIdToken();
+              return {
+                user: {
+                  getIdToken: async () => idToken
+                }
+              };
+            }
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('RNFB') || msg.includes('native module') || msg.includes('TurboModule')) {
+            throw new FirebaseOtpUnavailableError(
+              'Phone OTP requires the standalone Android APK or Web app (not Expo Go). Use Email sign-in here.'
+            );
+          }
+          throw err;
+        }
       }
 
       if (typeof window === 'undefined' || !recaptchaContainerId) {
         throw new FirebaseOtpUnavailableError();
       }
       const auth = getFirebaseAuth();
-      const { RecaptchaVerifier } = await import('firebase/auth');
-      if (typeof document !== 'undefined' && !document.getElementById(recaptchaContainerId)) {
-        const container = document.createElement('div');
-        container.id = recaptchaContainerId;
-        document.body.appendChild(container);
-      }
-      const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, { size: 'invisible' });
-      return signInWithPhoneNumber(auth, phoneE164, verifier);
+      resetWebRecaptcha(recaptchaContainerId);
+      activeRecaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+        size: 'invisible'
+      });
+      return signInWithPhoneNumber(auth, phoneE164, activeRecaptchaVerifier);
     }
   };
 }

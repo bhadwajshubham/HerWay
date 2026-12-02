@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   RideRequestCreateSchema,
+  CaptainApprovalClaimsSchema,
   canTransitionRideStatus,
   nextRideStatus,
   rideStateToStatus
@@ -33,7 +34,9 @@ describe('ride request contract', () => {
   });
 
   it('rejects a non women-only request', () => {
-    expect(RideRequestCreateSchema.safeParse({ ...validRide, womenOnly: false }).success).toBe(false);
+    expect(RideRequestCreateSchema.safeParse({ ...validRide, womenOnly: false }).success).toBe(
+      false
+    );
   });
 
   it('rejects out-of-range coordinates and seat counts', () => {
@@ -54,6 +57,25 @@ describe('ride status machine', () => {
     expect(nextRideStatus('ARRIVED')).toBe('IN_TRANSIT');
     expect(nextRideStatus('IN_TRANSIT')).toBe('COMPLETED');
     expect(nextRideStatus('COMPLETED')).toBeNull();
+  });
+
+  describe('captain approval claims', () => {
+    it('accepts only server-issued approval and women-captain claims', () => {
+      expect(
+        CaptainApprovalClaimsSchema.safeParse({
+          captainApproved: true,
+          womenCaptain: true,
+          uid: 'captain-1'
+        }).success
+      ).toBe(true);
+      expect(
+        CaptainApprovalClaimsSchema.safeParse({
+          captainApproved: true,
+          womenCaptain: false
+        }).success
+      ).toBe(false);
+      expect(CaptainApprovalClaimsSchema.safeParse({ captainApproved: true }).success).toBe(false);
+    });
   });
 
   it('blocks illegal jumps', () => {

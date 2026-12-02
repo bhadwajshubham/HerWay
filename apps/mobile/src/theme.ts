@@ -1,32 +1,58 @@
 export const theme = {
   color: {
-    // Core dark-mode surfaces
-    surface: '#0D0D0F',
-    surfaceRaised: '#18191E',
-    surfaceDark: '#0D0D0F',
-    surfaceDarkRaised: '#18191E',
-    webBackdrop: '#050507',
+    surface: '#F7F5F0',
+    surfaceRaised: '#FFFFFF',
+    surfaceElevated: '#EFEEE8',
+    surfaceOverlay: 'rgba(247, 245, 240, 0.96)',
+    surfaceDark: '#F7F5F0',
+    surfaceDarkRaised: '#FFFFFF',
+    webBackdrop: '#EAE7DF',
 
-    // Borders
-    border: '#262830',
-    borderDark: '#262830',
+    border: '#E5E1D8',
+    borderDark: '#D6D1C8',
+    borderSubtle: '#EEEAE3',
+    borderAccent: '#C8D9D0',
 
-    // Text hierarchy
-    ink: '#FFFFFF',
-    inkElevated: '#22242C',
-    muted: '#A7A7AD',
-    white: '#FFFFFF',
-    textOnAccent: '#0D0D0F',
+    ink: '#1D2925',
+    inkElevated: '#293631',
+    textSecondary: '#4E5B56',
+    muted: '#626E68',
+    // Kept as a text-color alias for existing screens; use textOnSos for white foregrounds.
+    white: '#1D2925',
+    textOnAccent: '#FFFFFF',
+    textOnSos: '#FFFFFF',
+    sosSubtext: '#8F1D2D',
 
-    // Accents & semantic status
-    teal: '#2DD4BF',
-    tealSoft: 'rgba(45, 212, 191, 0.14)',
-    orange: '#FF6A00',
-    orangeSoft: 'rgba(255, 106, 0, 0.14)',
-    danger: '#EF4444',
-    dangerSoft: 'rgba(239, 68, 68, 0.16)',
-    success: '#22C55E',
-    lavender: '#DDD5F3'
+    primary: '#285B49',
+    primarySoft: '#E8F0EB',
+    primaryBorder: '#C5D8CD',
+    blush: '#A95C46',
+    blushMuted: '#8E6559',
+
+    safe: '#28754F',
+    safeSoft: '#E7F2EA',
+    safeBorder: '#C4DEC9',
+    verified: '#28754F',
+    verifiedSoft: '#E7F2EA',
+
+    warning: '#94600E',
+    warningSoft: '#FBF1DD',
+    warningBorder: '#EAD6A8',
+
+    sos: '#B3263A',
+    sosSoft: '#FBEAED',
+    sosBorder: '#EBC4CB',
+    sosScrim: 'rgba(29, 41, 37, 0.28)',
+
+    // Legacy compatibility aliases
+    teal: '#285B49',
+    tealSoft: '#E8F0EB',
+    orange: '#A95C46',
+    orangeSoft: '#F7ECE7',
+    danger: '#B3263A',
+    dangerSoft: '#FBEAED',
+    success: '#28754F',
+    lavender: '#655A86'
   },
   spacing: {
     xs: 4,
@@ -37,11 +63,11 @@ export const theme = {
     xxl: 24
   },
   radius: {
-    sm: 8,
-    md: 12,
-    lg: 16,
-    xl: 20,
-    xxl: 24,
+    sm: 10,
+    md: 14,
+    lg: 18,
+    xl: 22,
+    xxl: 26,
     pill: 999
   },
   layout: {
@@ -52,9 +78,9 @@ export const theme = {
   touchTarget: 48,
   lavenderScreenShareMax: 0.1,
   typography: {
-    largeTitle: { fontSize: 34, fontWeight: '700', lineHeight: 41 },
+    largeTitle: { fontSize: 32, fontWeight: '700', lineHeight: 38 },
     title1: { fontSize: 28, fontWeight: '700', lineHeight: 34 },
-    title2: { fontSize: 22, fontWeight: '700', lineHeight: 28 },
+    title2: { fontSize: 22, fontWeight: '600', lineHeight: 28 },
     headline: { fontSize: 17, fontWeight: '600', lineHeight: 22 },
     body: { fontSize: 15, fontWeight: '400', lineHeight: 22 },
     caption: { fontSize: 13, fontWeight: '400', lineHeight: 18 },
@@ -63,6 +89,7 @@ export const theme = {
   font: {
     regular: 'Inter_400Regular',
     semibold: 'Inter_600SemiBold',
-    bold: 'Inter_700Bold'
+    bold: 'Inter_700Bold',
+    serif: 'Inter_700Bold'
   }
 } as const;

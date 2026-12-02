@@ -10,7 +10,6 @@ import {
 import { readFirebaseIdToken } from '../src/auth/session';
 import { theme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
 import { getApiUrl } from '../src/config/apiUrl';
 
 function makeIdempotencyKey(prefix: string): string {
@@ -120,7 +119,7 @@ export default function OnboardingScreen() {
       >
         <View style={styles.topRow}>
           <View style={styles.shieldBadge}>
-            <ShieldCheck size={20} color={theme.color.teal} strokeWidth={2.1} />
+            <ShieldCheck size={20} color={theme.color.safe} strokeWidth={2.1} />
           </View>
           <View style={styles.progressCol}>
             <Text style={styles.stepLabel}>SETUP 1 OF 1</Text>
@@ -213,7 +212,6 @@ export default function OnboardingScreen() {
           </Text>
         ) : null}
       </ScrollView>
-      <StickyBottomNavigation />
     </SafeAreaView>
   );
 }
@@ -243,9 +241,9 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: theme.radius.md,
-    backgroundColor: theme.color.tealSoft,
+    backgroundColor: theme.color.safeSoft,
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
+    borderColor: 'rgba(78, 186, 135, 0.36)',
     alignItems: 'center',
     justifyContent: 'center'
   },

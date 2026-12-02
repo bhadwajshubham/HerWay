@@ -11,7 +11,7 @@
         "gradleCommand": ":app:assembleRelease"
       },
       "env": {
-        "APP_MODE": "pilot",
+        "APP_MODE": "demo",
         "APP_VARIANT": "rider"
       }
     },

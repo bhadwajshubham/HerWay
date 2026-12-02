@@ -29,7 +29,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { RideStatus } from '@herway/shared';
 import { theme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
 import { FadeIn, PopIn, Pulse } from '../src/components/motion';
 import { OpenStreetMap } from '../src/components/OpenStreetMap';
 import { cancelRide, subscribeRide, type RideWithPin } from '../src/firebase/rides';
@@ -59,43 +58,43 @@ const STATUS_META: Record<
   SEARCHING: {
     title: 'Finding your captain',
     detail: 'Matching you with a verified woman captain nearby.',
-    tone: theme.color.orange,
-    softBg: theme.color.orangeSoft,
+    tone: theme.color.warning,
+    softBg: theme.color.warningSoft,
     stepIndex: 0
   },
   DRIVER_ACCEPTED: {
     title: 'Captain on the way',
     detail: 'Share your 4-digit Start PIN when your captain arrives.',
-    tone: theme.color.teal,
-    softBg: theme.color.tealSoft,
+    tone: theme.color.primary,
+    softBg: theme.color.primarySoft,
     stepIndex: 1
   },
   ARRIVED: {
     title: 'Captain has arrived',
-    detail: 'Verify the vehicle plate and share your 4-digit Start PIN to begin.',
-    tone: theme.color.teal,
-    softBg: theme.color.tealSoft,
+    detail: 'Verify the plate and share your 4-digit Start PIN to begin.',
+    tone: theme.color.safe,
+    softBg: theme.color.safeSoft,
     stepIndex: 2
   },
   IN_TRANSIT: {
     title: 'On the way',
     detail: 'You are in transit. Share your live trip with a trusted contact.',
-    tone: theme.color.teal,
-    softBg: theme.color.tealSoft,
+    tone: theme.color.safe,
+    softBg: theme.color.safeSoft,
     stepIndex: 3
   },
   COMPLETED: {
     title: 'Ride completed',
     detail: 'Thanks for riding with HerWay. Stay safe.',
-    tone: theme.color.teal,
-    softBg: theme.color.tealSoft,
+    tone: theme.color.safe,
+    softBg: theme.color.safeSoft,
     stepIndex: 4
   },
   CANCELLED: {
     title: 'Ride cancelled',
-    detail: 'This ride was cancelled. Request a new one whenever you are ready.',
-    tone: theme.color.danger,
-    softBg: 'rgba(248, 113, 113, 0.14)',
+    detail: 'This ride was cancelled. Book again whenever you are ready.',
+    tone: theme.color.sos,
+    softBg: theme.color.sosSoft,
     stepIndex: -1
   }
 };
@@ -236,7 +235,7 @@ export default function TripLiveScreen() {
       : '';
     try {
       await Share.share({
-        title: 'My HerWay ride',
+        title: 'My HerWay live ride',
         message: `I'm on a women-only HerWay ride.\nFrom: ${ride.pickup}\nTo: ${ride.dropoff}${captainInfo}`
       });
     } catch {
@@ -263,7 +262,7 @@ export default function TripLiveScreen() {
 
           <View style={styles.womenOnlyPill}>
             <ShieldCheck size={14} color={theme.color.teal} />
-            <Text style={styles.womenOnlyText}>WOMEN-ONLY RIDE</Text>
+            <Text style={styles.womenOnlyText}>WOMEN-ONLY</Text>
           </View>
         </View>
 
@@ -311,12 +310,10 @@ export default function TripLiveScreen() {
 
         {resolvedRideId && !hasLoadedRide ? (
           <View style={styles.card}>
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={theme.color.teal} />
-              <View>
-                <Text style={styles.cardTitle}>Loading live trip...</Text>
-                <Text style={styles.mutedText}>Connecting to your ride status</Text>
-              </View>
+            <View style={styles.skeletonStack}>
+              <View style={styles.skeletonBarLg} />
+              <View style={styles.skeletonBarSm} />
+              <View style={styles.skeletonBlock} />
             </View>
           </View>
         ) : null}
@@ -330,14 +327,14 @@ export default function TripLiveScreen() {
               <Text style={[styles.mutedText, styles.spacedSix]}>
                 {resolvedRideId
                   ? 'This trip may have expired or been removed.'
-                  : 'Request a women-only ride or open destination search to start a trip.'}
+                  : 'Choose a destination to book a verified women-only ride.'}
               </Text>
               <SpringPressable
                 onPress={() => router.push('/destination')}
                 accessibilityRole="button"
                 style={styles.primaryCta}
               >
-                <Text style={styles.primaryCtaText}>Choose destination</Text>
+                <Text style={styles.primaryCtaText}>Book a ride</Text>
               </SpringPressable>
             </View>
           </FadeIn>
@@ -575,40 +572,33 @@ export default function TripLiveScreen() {
                   </View>
                   <View style={styles.receiptDivider} />
                   <View style={styles.receiptRow}>
-                    <Text style={styles.receiptTotalLabel}>Total fare (INR)</Text>
+                    <Text style={styles.receiptTotalLabel}>Estimated fare (INR)</Text>
                     <Text style={styles.receiptTotal}>₹{receiptQuote.amount.toFixed(2)}</Text>
                   </View>
-                  <View style={styles.receiptRow}>
-                    <Text style={styles.receiptLabel}>Platform commission</Text>
-                    <Text style={styles.receiptValue}>0% · ₹0.00</Text>
-                  </View>
-                  <View style={styles.receiptRow}>
-                    <Text style={styles.receiptLabel}>Captain earnings preview</Text>
-                    <Text style={styles.receiptValue}>₹{receiptQuote.amount.toFixed(2)}</Text>
-                  </View>
-
                   {paidMethod ? (
                     <View accessibilityRole="alert" style={styles.paidBanner}>
                       <CheckCircle2 size={18} color={theme.color.success} />
-                      <Text style={styles.paidText}>Marked paid via {paidMethod} (demo only)</Text>
+                      <Text style={styles.paidText}>
+                        Payment recorded via {paidMethod}.
+                      </Text>
                     </View>
                   ) : (
                     <View style={styles.paidChoices}>
                       <SpringPressable
                         onPress={() => setPaidMethod('UPI')}
                         accessibilityRole="button"
-                        accessibilityLabel="Mark paid via UPI"
+                        accessibilityLabel="Preview UPI payment method"
                         style={styles.paidChoice}
                       >
-                        <Text style={styles.paidChoiceText}>Mark paid (UPI)</Text>
+                        <Text style={styles.paidChoiceText}>Paid via UPI</Text>
                       </SpringPressable>
                       <SpringPressable
                         onPress={() => setPaidMethod('Cash')}
                         accessibilityRole="button"
-                        accessibilityLabel="Mark paid via Cash"
+                        accessibilityLabel="Preview cash payment method"
                         style={styles.paidChoice}
                       >
-                        <Text style={styles.paidChoiceText}>Mark paid (Cash)</Text>
+                        <Text style={styles.paidChoiceText}>Paid via Cash</Text>
                       </SpringPressable>
                     </View>
                   )}
@@ -623,8 +613,8 @@ export default function TripLiveScreen() {
                     <ShieldCheck size={20} color={theme.color.teal} />
                     <Text style={styles.terminalText}>
                       {ride.status === 'COMPLETED'
-                        ? 'Ride complete. Request another women-only ride anytime.'
-                        : 'Ready to try again? Request a new women-only ride.'}
+                        ? 'Ride complete. Ready for your next journey.'
+                        : 'Book a new ride whenever you are ready.'}
                     </Text>
                   </View>
                   <SpringPressable
@@ -647,7 +637,37 @@ export default function TripLiveScreen() {
           </View>
         ) : null}
       </ScrollView>
-      <StickyBottomNavigation />
+      <View style={styles.stickyBar}>
+        <SpringPressable
+          onPress={() => router.push('/safety')}
+          accessibilityRole="button"
+          accessibilityLabel="Open Safety SOS"
+          style={styles.stickySosBtn}
+        >
+          <Siren size={18} color={theme.color.textOnSos} />
+          <Text style={styles.stickySosText}>SOS</Text>
+        </SpringPressable>
+        {ride && isActive ? (
+          <SpringPressable
+            onPress={() =>
+              router.push({ pathname: '/ride-chat', params: { rideId: ride.rideId } })
+            }
+            accessibilityRole="button"
+            style={styles.stickyActionBtn}
+          >
+            <MessageCircle size={17} color={theme.color.white} />
+            <Text style={styles.stickyActionText}>Chat with Captain</Text>
+          </SpringPressable>
+        ) : (
+          <SpringPressable
+            onPress={() => router.push('/destination')}
+            accessibilityRole="button"
+            style={styles.stickyPrimaryBtn}
+          >
+            <Text style={styles.stickyPrimaryText}>Choose destination</Text>
+          </SpringPressable>
+        )}
+      </View>
     </SafeAreaView>
   );
 }
@@ -686,14 +706,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.tealSoft,
+    backgroundColor: theme.color.safeSoft,
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.3)',
+    borderColor: theme.color.safeBorder,
     paddingHorizontal: 12,
     paddingVertical: 7
   },
   womenOnlyText: {
-    color: theme.color.teal,
+    color: theme.color.safe,
     fontSize: 11,
     fontFamily: theme.font.bold,
     letterSpacing: 0.4
@@ -709,7 +729,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: 'rgba(13, 13, 15, 0.88)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderWidth: 1,
     borderColor: theme.color.border,
     borderRadius: theme.radius.pill,
@@ -730,9 +750,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 12,
     right: 12,
-    backgroundColor: 'rgba(13, 13, 15, 0.9)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.4)',
+    borderColor: theme.color.primaryBorder,
     borderRadius: theme.radius.pill,
     paddingHorizontal: 11,
     paddingVertical: 5
@@ -760,7 +780,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.xl,
     backgroundColor: theme.color.tealSoft,
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.45)',
+    borderColor: theme.color.primaryBorder,
     padding: 16,
     flexDirection: 'row',
     alignItems: 'center',
@@ -785,8 +805,9 @@ const styles = StyleSheet.create({
   },
   pinCode: {
     color: theme.color.white,
-    fontSize: 26,
+    fontSize: 28,
     fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums'],
     letterSpacing: 6,
     marginTop: 2
   },
@@ -996,8 +1017,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10
   },
   safetyTile: {
-    backgroundColor: 'rgba(248, 113, 113, 0.14)',
-    borderColor: 'rgba(248, 113, 113, 0.35)'
+    backgroundColor: theme.color.sosSoft,
+    borderColor: theme.color.sosBorder
   },
   actionLabel: {
     color: theme.color.white,
@@ -1023,8 +1044,8 @@ const styles = StyleSheet.create({
     minHeight: 50,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.5)',
-    backgroundColor: 'rgba(248, 113, 113, 0.14)',
+    borderColor: theme.color.sosBorder,
+    backgroundColor: theme.color.sosSoft,
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -1041,7 +1062,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.xl,
     backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
+    borderColor: theme.color.primaryBorder,
     padding: 16
   },
   receiptHeader: {
@@ -1092,9 +1113,10 @@ const styles = StyleSheet.create({
     flex: 1
   },
   receiptTotal: {
-    color: theme.color.teal,
+    color: theme.color.primary,
     fontSize: 20,
     fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums'],
     textAlign: 'right'
   },
   paidChoices: {
@@ -1120,9 +1142,9 @@ const styles = StyleSheet.create({
     marginTop: 14,
     minHeight: 44,
     borderRadius: theme.radius.md,
-    backgroundColor: 'rgba(34, 197, 94, 0.12)',
+    backgroundColor: theme.color.safeSoft,
     borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.4)',
+    borderColor: theme.color.safeBorder,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1156,9 +1178,9 @@ const styles = StyleSheet.create({
   errorBanner: {
     marginTop: 14,
     borderRadius: theme.radius.lg,
-    backgroundColor: 'rgba(248, 113, 113, 0.14)',
+    backgroundColor: theme.color.sosSoft,
     borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.35)',
+    borderColor: theme.color.sosBorder,
     padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1169,5 +1191,85 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: theme.font.semibold,
     flex: 1
+  },
+  stickyBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: theme.color.surfaceOverlay,
+    borderTopWidth: 1,
+    borderTopColor: theme.color.border,
+    paddingHorizontal: theme.layout.screenPadding,
+    paddingTop: theme.spacing.md,
+    paddingBottom: theme.spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md
+  },
+  stickySosBtn: {
+    minHeight: theme.touchTarget,
+    paddingHorizontal: theme.spacing.lg,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.sos,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm
+  },
+  stickySosText: {
+    color: theme.color.textOnSos,
+    fontSize: 14,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.6
+  },
+  stickyActionBtn: {
+    flex: 1,
+    minHeight: theme.touchTarget,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm
+  },
+  stickyActionText: {
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.bold
+  },
+  stickyPrimaryBtn: {
+    flex: 1,
+    minHeight: theme.touchTarget,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.primary,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  stickyPrimaryText: {
+    color: theme.color.textOnAccent,
+    fontSize: 14,
+    fontFamily: theme.font.bold
+  },
+  skeletonStack: { gap: 10 },
+  skeletonBarLg: {
+    height: 20,
+    width: '62%',
+    borderRadius: theme.radius.sm,
+    backgroundColor: theme.color.surfaceElevated
+  },
+  skeletonBarSm: {
+    height: 14,
+    width: '40%',
+    borderRadius: theme.radius.sm,
+    backgroundColor: theme.color.surfaceElevated
+  },
+  skeletonBlock: {
+    height: 76,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.surfaceElevated,
+    marginTop: 4
   }
 });

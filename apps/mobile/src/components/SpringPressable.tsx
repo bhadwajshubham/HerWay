@@ -1,42 +1,42 @@
 import { useState } from 'react';
 import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-
-const SPRING_CONFIG = {
-  mass: 1,
-  damping: 20,
-  stiffness: 200
-} as const;
+import Animated, {
+  cubicBezier,
+  type AnimatedStyle,
+  useReducedMotion
+} from 'react-native-reanimated';
 
 export type SpringPressableProps = Omit<PressableProps, 'style'> & {
   style?: StyleProp<ViewStyle> | ((state: { pressed: boolean }) => StyleProp<ViewStyle>);
 };
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
 
 export function SpringPressable({ style, onPressIn, onPressOut, ...props }: SpringPressableProps) {
   const [pressed, setPressed] = useState(false);
-  const scale = useSharedValue(1);
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }]
-  }));
+  const reduceMotion = useReducedMotion();
 
   const resolvedStyle = typeof style === 'function' ? style({ pressed }) : style;
+  const feedbackStyle: AnimatedStyle<ViewStyle> = {
+    transform: [{ scale: pressed && !reduceMotion ? 0.97 : 1 }],
+    transitionProperty: 'transform',
+    transitionDuration: '120ms',
+    transitionTimingFunction: PRESS_EASING
+  };
 
   return (
     <AnimatedPressable
       {...props}
       onPressIn={(event) => {
         setPressed(true);
-        scale.value = withSpring(0.95, SPRING_CONFIG);
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
         setPressed(false);
-        scale.value = withSpring(1, SPRING_CONFIG);
         onPressOut?.(event);
       }}
-      style={[resolvedStyle, animatedStyle]}
+      style={[resolvedStyle, feedbackStyle]}
     />
   );
 }

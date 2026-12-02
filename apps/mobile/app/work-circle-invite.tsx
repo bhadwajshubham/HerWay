@@ -1,11 +1,20 @@
 import { useState } from 'react';
-import { ActivityIndicator, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
-import { ArrowLeft, Building2, Send, ShieldCheck } from 'lucide-react-native';
+import {
+  ActivityIndicator,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
+} from 'react-native';
+import { Building2, Send, ShieldCheck } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { CircleCreateRequestSchema } from '@herway/shared';
 import { readFirebaseIdToken } from '../src/auth/session';
 import { getApiUrl } from '../src/config/apiUrl';
 import { theme } from '../src/theme';
+import { ScreenHeader } from '../src/components/ScreenHeader';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
 
@@ -45,9 +54,11 @@ export default function WorkCircleInviteScreen() {
         body: JSON.stringify(parsed.data)
       });
       if (!response.ok) {
-        setStatus(response.status === 409
-          ? 'This request is already being processed. Retry in a moment.'
-          : 'We could not submit the request. Check your connection and retry.');
+        setStatus(
+          response.status === 409
+            ? 'This request is already being processed. Retry in a moment.'
+            : 'We could not submit the request. Check your connection and retry.'
+        );
         return;
       }
       setRequestKey(idempotencyKey());
@@ -60,42 +71,203 @@ export default function WorkCircleInviteScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.color.surfaceDark }}>
+    <SafeAreaView style={styles.screen}>
       <ScrollView
-        style={{ width: '100%' }}
-        contentContainerStyle={{
-          width: '100%',
-          maxWidth: 760,
-          alignSelf: 'center',
-          padding: 20,
-          paddingBottom: 112
-        }}
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <SpringPressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back" style={{ width: 48, height: 48, borderRadius: 16, backgroundColor: theme.color.surfaceDarkRaised, alignItems: 'center', justifyContent: 'center' }}>
-          <ArrowLeft size={22} color={theme.color.white} />
-        </SpringPressable>
-        <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: theme.color.lavender, alignItems: 'center', justifyContent: 'center', marginTop: 24 }}>
-          <Building2 size={25} color={theme.color.white} />
+        <ScreenHeader badge="ORGANIZATION" tone="teal" />
+
+        <View style={styles.iconBadge}>
+          <Building2 size={24} color={theme.color.teal} />
         </View>
-        <Text accessibilityRole="header" style={{ color: theme.color.white, fontSize: 29, fontWeight: '900', marginTop: 16 }}>Request organization access</Text>
-        <Text style={{ color: '#A7A7AD', fontSize: 14, lineHeight: 21, marginTop: 8 }}>
-          Submit your workplace or campus for review. HerWay will not show coworkers or coordinate rides until membership verification is implemented and approved.
+
+        <Text accessibilityRole="header" style={styles.title}>
+          Request organization access
         </Text>
-        <Text style={{ color: theme.color.white, fontSize: 12, fontWeight: '800', marginTop: 22, marginBottom: 7 }}>ORGANIZATION NAME</Text>
-        <TextInput value={name} onChangeText={(value) => { setName(value); setRequestKey(idempotencyKey()); }} placeholder="Company or campus" accessibilityLabel="Organization name" maxLength={120} style={{ minHeight: 56, borderRadius: 15, borderWidth: 1, borderColor: '#34343B', backgroundColor: theme.color.surfaceDarkRaised, color: theme.color.white, paddingHorizontal: 15 }} />
-        <Text style={{ color: theme.color.white, fontSize: 12, fontWeight: '800', marginTop: 16, marginBottom: 7 }}>ORGANIZATION EMAIL DOMAIN</Text>
-        <TextInput value={domain} onChangeText={(value) => { setDomain(value); setRequestKey(idempotencyKey()); }} placeholder="example.org" accessibilityLabel="Organization email domain" autoCapitalize="none" keyboardType="email-address" maxLength={254} style={{ minHeight: 56, borderRadius: 15, borderWidth: 1, borderColor: '#34343B', backgroundColor: theme.color.surfaceDarkRaised, color: theme.color.white, paddingHorizontal: 15 }} />
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, borderRadius: 16, backgroundColor: theme.color.surfaceDarkRaised, padding: 14 }}>
-          <ShieldCheck size={20} color={theme.color.teal} />
-          <Text style={{ flex: 1, color: '#C9D5DB', fontSize: 12, lineHeight: 18 }}>A request is not proof of employment or campus membership. Your organization must be reviewed before member access is approved.</Text>
+        <Text style={styles.subtitle}>
+          Submit your workplace or campus for review. HerWay will not show coworkers or coordinate
+          rides until membership verification is implemented and approved.
+        </Text>
+
+        <Text style={[styles.fieldLabel, styles.firstFieldLabel]}>ORGANIZATION NAME</Text>
+        <TextInput
+          value={name}
+          onChangeText={(value) => {
+            setName(value);
+            setRequestKey(idempotencyKey());
+          }}
+          placeholder="Company or campus"
+          placeholderTextColor={theme.color.muted}
+          accessibilityLabel="Organization name"
+          maxLength={120}
+          style={styles.input}
+        />
+
+        <Text style={[styles.fieldLabel, styles.nextFieldLabel]}>ORGANIZATION EMAIL DOMAIN</Text>
+        <TextInput
+          value={domain}
+          onChangeText={(value) => {
+            setDomain(value);
+            setRequestKey(idempotencyKey());
+          }}
+          placeholder="example.org"
+          placeholderTextColor={theme.color.muted}
+          accessibilityLabel="Organization email domain"
+          autoCapitalize="none"
+          keyboardType="email-address"
+          maxLength={254}
+          style={styles.input}
+        />
+
+        <View style={styles.infoCard}>
+          <ShieldCheck size={19} color={theme.color.teal} />
+          <Text style={styles.infoText}>
+            A request is not proof of employment or campus membership. Your organization must be
+            reviewed before member access is approved.
+          </Text>
         </View>
-        <SpringPressable onPress={() => void submit()} disabled={submitting} accessibilityRole="button" style={{ minHeight: 56, marginTop: 18, borderRadius: 16, backgroundColor: submitting ? '#52666B' : theme.color.teal, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 }}>
-          {submitting ? <ActivityIndicator color={theme.color.white} /> : <Send size={18} color={theme.color.white} />}
-          <Text style={{ color: theme.color.white, fontSize: 15, fontWeight: '900' }}>{submitting ? 'Submitting…' : 'Submit for review'}</Text>
+
+        <SpringPressable
+          onPress={() => void submit()}
+          disabled={submitting}
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            styles.primaryCta,
+            submitting && styles.primaryCtaDisabled,
+            pressed && !submitting && styles.pressed
+          ]}
+        >
+          {submitting ? (
+            <ActivityIndicator color={theme.color.textOnAccent} />
+          ) : (
+            <Send size={17} color={theme.color.textOnAccent} />
+          )}
+          <Text style={styles.primaryCtaText}>
+            {submitting ? 'Submitting...' : 'Submit for review'}
+          </Text>
         </SpringPressable>
-        {status ? <Text accessibilityRole="alert" style={{ color: '#FFD0AA', lineHeight: 19, marginTop: 12 }}>{status}</Text> : null}
+
+        {status ? (
+          <Text accessibilityRole="alert" style={styles.statusText}>
+            {status}
+          </Text>
+        ) : null}
       </ScrollView>
       <StickyBottomNavigation />
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: theme.color.surface
+  },
+  scroll: {
+    width: '100%'
+  },
+  content: {
+    width: '100%',
+    paddingHorizontal: theme.layout.screenPadding,
+    paddingTop: 16,
+    paddingBottom: 112
+  },
+  iconBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.tealSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 20
+  },
+  title: {
+    color: theme.color.white,
+    fontSize: 28,
+    lineHeight: 34,
+    fontFamily: theme.font.bold,
+    marginTop: 14
+  },
+  subtitle: {
+    color: theme.color.muted,
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: theme.font.regular,
+    marginTop: 6
+  },
+  fieldLabel: {
+    color: theme.color.muted,
+    fontSize: 11,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.5,
+    marginBottom: 8
+  },
+  firstFieldLabel: {
+    marginTop: 20
+  },
+  nextFieldLabel: {
+    marginTop: 16
+  },
+  input: {
+    minHeight: 54,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    color: theme.color.white,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    fontFamily: theme.font.semibold
+  },
+  infoCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginTop: 16,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.3)',
+    padding: 14
+  },
+  infoText: {
+    flex: 1,
+    color: theme.color.muted,
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: theme.font.regular
+  },
+  primaryCta: {
+    minHeight: 54,
+    marginTop: 18,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.teal,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9
+  },
+  primaryCtaDisabled: {
+    opacity: 0.65
+  },
+  primaryCtaText: {
+    color: theme.color.textOnAccent,
+    fontSize: 15,
+    fontFamily: theme.font.bold
+  },
+  statusText: {
+    color: theme.color.orange,
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: theme.font.semibold,
+    marginTop: 12
+  },
+  pressed: {
+    opacity: 0.88
+  }
+});

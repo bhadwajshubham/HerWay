@@ -1,287 +1,474 @@
-import { useEffect, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Globe2, LogOut, ShieldCheck, UserRound } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
-import { readFirebaseIdToken } from '../src/auth/session';
-import { getApiUrl } from '../src/config/apiUrl';
-import { theme } from '../src/theme';
+import { useEffect, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
+} from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { MessageCircle, Send, ShieldCheck, Siren } from 'lucide-react-native';
+import type { RideChatMessage } from '@herway/shared';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
+import { getActiveRideId } from '../src/firebase/activeRide';
+import {
+  sendRideMessage,
+  subscribeRide,
+  subscribeRideMessages,
+  type RideWithPin
+} from '../src/firebase/rides';
+import { useIdentity } from '../src/firebase/useIdentity';
+import { theme } from '../src/theme';
 
-const LANGUAGES = ['English', 'Hindi', 'Telugu'] as const;
+const QUICK_REPLIES = [
+  'I am at the main gate',
+  'Please wait 2 mins',
+  'Calling you now'
+] as const;
 
-export default function ProfileScreen() {
+export default function RideChatScreen() {
   const router = useRouter();
-  const [womenOnly, setWomenOnly] = useState(true);
-  const [displayName, setDisplayName] = useState('Rider');
-  const [languageIndex, setLanguageIndex] = useState(0);
+  const params = useLocalSearchParams<{ rideId?: string }>();
+  const identity = useIdentity();
+  const scrollRef = useRef<ScrollView | null>(null);
+
+  const [resolvedRideId, setResolvedRideId] = useState(params.rideId ?? '');
+  const [ride, setRide] = useState<RideWithPin | null>(null);
+  const [messages, setMessages] = useState<RideChatMessage[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
-    const loadProfile = async () => {
-      const token = await readFirebaseIdToken();
-      if (!token) return;
-      const apiUrl = getApiUrl();
-      const response = await fetch(`${apiUrl}/api/v1/me`, {
-        headers: { authorization: `Bearer ${token}` }
-      });
-      if (!response.ok) return;
-      const payload = (await response.json()) as {
-        displayName?: string | null;
-        preferredLanguage?: 'en' | 'hi' | 'te';
-      };
+    if (params.rideId) {
+      setResolvedRideId(params.rideId);
+      return;
+    }
+    void getActiveRideId().then((storedId) => {
       if (!active) return;
-      if (payload.displayName) setDisplayName(payload.displayName);
-      setLanguageIndex(
-        payload.preferredLanguage === 'hi' ? 1 : payload.preferredLanguage === 'te' ? 2 : 0
-      );
-    };
-    void loadProfile();
+      if (storedId) {
+        setResolvedRideId(storedId);
+      } else {
+        setLoading(false);
+      }
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [params.rideId]);
 
-  const cycleLanguage = () => {
-    setLanguageIndex((current) => (current + 1) % LANGUAGES.length);
+  useEffect(() => {
+    if (!resolvedRideId) return;
+    return subscribeRide(
+      resolvedRideId,
+      (next) => setRide(next),
+      (err) => setError(err.message)
+    );
+  }, [resolvedRideId]);
+
+  useEffect(() => {
+    if (!resolvedRideId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    return subscribeRideMessages(
+      resolvedRideId,
+      (next) => {
+        setMessages(next);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message);
+        setLoading(false);
+      }
+    );
+  }, [resolvedRideId]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }
+  }, [messages.length]);
+
+  const handleSend = async (textOverride?: string) => {
+    const body = (textOverride ?? draft).trim();
+    if (!body || !resolvedRideId || !identity.ready || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      await sendRideMessage(
+        resolvedRideId,
+        { uid: identity.uid, displayName: identity.displayName },
+        body
+      );
+      if (!textOverride) setDraft('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send message. Retry.');
+    } finally {
+      setSending(false);
+    }
   };
-
-  const language = LANGUAGES[languageIndex] ?? 'English';
 
   return (
     <SafeAreaView style={styles.screen}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScreenHeader badge="HERWAY PROFILE" tone="teal" />
-
-        <View style={styles.profileCard}>
-          <View style={styles.avatar}>
-            <UserRound size={28} color={theme.color.teal} />
-          </View>
-          <View style={styles.profileCopy}>
-            <Text accessibilityRole="header" style={styles.profileName}>
-              {displayName}
-            </Text>
-            <Text style={styles.profileSub}>Verified HerWay member · HITEC City</Text>
+        {/* Top Header + Persistent SOS */}
+        <View style={styles.headerWrap}>
+          <ScreenHeader badge="RIDE CHAT" tone="safe" />
+          <View style={styles.contextRow}>
+            <View style={styles.contextCopy}>
+              <Text numberOfLines={1} style={styles.title}>
+                {ride?.captain ? ride.captain.displayName : 'Captain chat'}
+              </Text>
+              <Text numberOfLines={1} style={styles.subtitle}>
+                {ride
+                  ? `${ride.pickup} → ${ride.dropoff}`
+                  : 'Private messages tied to your active trip'}
+              </Text>
+            </View>
+            <SpringPressable
+              onPress={() => router.push('/safety')}
+              accessibilityRole="button"
+              accessibilityLabel="Open Safety SOS"
+              style={styles.sosChip}
+            >
+              <Siren size={14} color={theme.color.textOnSos} />
+              <Text style={styles.sosChipText}>SOS</Text>
+            </SpringPressable>
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>Ride & commute preferences</Text>
-
-        <View style={styles.prefCard}>
-          <SpringPressable
-            onPress={() => setWomenOnly((value) => !value)}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: womenOnly }}
-            style={styles.prefRow}
-          >
-            <View style={styles.iconBoxTeal}>
-              <ShieldCheck size={20} color={theme.color.teal} />
-            </View>
-            <View style={styles.prefCopy}>
-              <Text style={styles.prefTitle}>Women-only rides</Text>
-              <Text style={styles.prefDetail}>Required for every HerWay ride & pool</Text>
-            </View>
-            <View style={[styles.switchTrack, womenOnly && styles.switchTrackOn]}>
-              <View style={[styles.switchThumb, womenOnly && styles.switchThumbOn]} />
-            </View>
-          </SpringPressable>
-
-          <View style={styles.rowDivider} />
-
-          <SpringPressable
-            onPress={cycleLanguage}
-            accessibilityRole="button"
-            accessibilityLabel="Cycle preferred language"
-            style={styles.prefRow}
-          >
-            <View style={styles.iconBoxOrange}>
-              <Globe2 size={20} color={theme.color.orange} />
-            </View>
-            <View style={styles.prefCopy}>
-              <Text style={styles.prefTitle}>Language</Text>
-              <Text style={styles.prefDetail}>{language} · Tap to switch</Text>
-            </View>
-            <Text style={styles.langPill}>{language}</Text>
-          </SpringPressable>
-        </View>
-
-        <SpringPressable
-          onPress={() => router.push('/auth')}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.signInBtn, pressed && styles.pressed]}
+        {/* Messages Thread */}
+        <ScrollView
+          ref={scrollRef}
+          style={styles.thread}
+          contentContainerStyle={styles.threadContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <LogOut size={18} color={theme.color.white} />
-          <Text style={styles.signInBtnText}>Manage account / sign-in</Text>
-        </SpringPressable>
-      </ScrollView>
-      <StickyBottomNavigation />
+          {loading ? (
+            <View style={styles.skeletonStack}>
+              <View style={[styles.skeletonBubble, styles.skeletonLeft]} />
+              <View style={[styles.skeletonBubble, styles.skeletonRight]} />
+              <View style={[styles.skeletonBubble, styles.skeletonLeft]} />
+            </View>
+          ) : !resolvedRideId ? (
+            <View style={styles.emptyCard}>
+              <MessageCircle size={24} color={theme.color.muted} />
+              <Text style={styles.emptyTitle}>No active ride chat</Text>
+              <Text style={styles.emptyBody}>
+                Once you book a women-only ride, coordinate pickup gate and landmarks here without
+                exposing your personal phone number.
+              </Text>
+              <SpringPressable
+                onPress={() => router.push('/destination')}
+                accessibilityRole="button"
+                style={styles.emptyCta}
+              >
+                <Text style={styles.emptyCtaText}>Book a ride</Text>
+              </SpringPressable>
+            </View>
+          ) : messages.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <ShieldCheck size={24} color={theme.color.safe} />
+              <Text style={styles.emptyTitle}>Private trip chat ready</Text>
+              <Text style={styles.emptyBody}>
+                Send a quick note about your pickup gate or landmark. Your phone number stays
+                private.
+              </Text>
+            </View>
+          ) : (
+            messages.map((msg) => {
+              const mine = msg.senderUid === identity.uid;
+              return (
+                <View
+                  key={msg.messageId}
+                  style={[styles.bubbleRow, mine ? styles.bubbleRowMine : styles.bubbleRowOther]}
+                >
+                  <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleOther]}>
+                    {!mine ? <Text style={styles.senderName}>{msg.senderName}</Text> : null}
+                    <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
+                      {msg.body}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })
+          )}
+
+          {error ? (
+            <View accessibilityRole="alert" style={styles.errorBox}>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+        </ScrollView>
+
+        {/* Quick Replies + Composer */}
+        {resolvedRideId ? (
+          <View style={styles.composerArea}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.quickRow}
+            >
+              {QUICK_REPLIES.map((reply) => (
+                <SpringPressable
+                  key={reply}
+                  onPress={() => void handleSend(reply)}
+                  disabled={sending}
+                  accessibilityRole="button"
+                  style={styles.quickChip}
+                >
+                  <Text style={styles.quickChipText}>{reply}</Text>
+                </SpringPressable>
+              ))}
+            </ScrollView>
+
+            <View style={styles.inputRow}>
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                maxLength={240}
+                placeholder="Message captain about pickup..."
+                placeholderTextColor={theme.color.muted}
+                accessibilityLabel="Chat message"
+                style={styles.input}
+                onSubmitEditing={() => void handleSend()}
+                returnKeyType="send"
+              />
+              <SpringPressable
+                onPress={() => void handleSend()}
+                disabled={sending || !draft.trim()}
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
+                style={[
+                  styles.sendBtn,
+                  (sending || !draft.trim()) && styles.sendBtnDisabled
+                ]}
+              >
+                <Send
+                  size={17}
+                  color={draft.trim() ? theme.color.textOnAccent : theme.color.muted}
+                />
+              </SpringPressable>
+            </View>
+          </View>
+        ) : null}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.color.surface
-  },
-  scroll: {
-    width: '100%'
-  },
-  content: {
-    width: '100%',
+  screen: { flex: 1, backgroundColor: theme.color.surface },
+  flex: { flex: 1 },
+  headerWrap: {
     paddingHorizontal: theme.layout.screenPadding,
-    paddingTop: 16,
-    paddingBottom: 112
+    paddingTop: theme.spacing.lg,
+    paddingBottom: theme.spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.color.border
   },
-  profileCard: {
-    marginTop: 20,
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center'
-  },
-  avatar: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: theme.color.tealSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  profileCopy: {
-    flex: 1,
-    marginLeft: 14
-  },
-  profileName: {
-    color: theme.color.white,
-    fontSize: 19,
-    fontFamily: theme.font.bold
-  },
-  profileSub: {
-    color: theme.color.muted,
-    fontSize: 12,
-    fontFamily: theme.font.regular,
-    marginTop: 3
-  },
-  sectionTitle: {
-    color: theme.color.white,
-    fontSize: 16,
-    fontFamily: theme.font.bold,
-    marginTop: 22,
-    marginBottom: 12
-  },
-  prefCard: {
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    overflow: 'hidden'
-  },
-  prefRow: {
-    minHeight: 70,
+  contextRow: {
+    marginTop: theme.spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 12
+    justifyContent: 'space-between',
+    gap: theme.spacing.md
   },
-  iconBoxTeal: {
-    width: 42,
-    height: 42,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.color.tealSoft,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  iconBoxOrange: {
-    width: 42,
-    height: 42,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.color.orangeSoft,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  prefCopy: {
-    flex: 1
-  },
-  prefTitle: {
+  contextCopy: { flex: 1 },
+  title: {
     color: theme.color.white,
-    fontSize: 15,
-    fontFamily: theme.font.bold
+    fontSize: 22,
+    fontFamily: theme.font.serif,
+    fontWeight: '700'
   },
-  prefDetail: {
+  subtitle: {
     color: theme.color.muted,
     fontSize: 12,
     fontFamily: theme.font.regular,
     marginTop: 2
   },
-  switchTrack: {
-    width: 46,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: theme.color.surface,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    justifyContent: 'center',
-    paddingHorizontal: 3
+  sosChip: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.sos,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5
   },
-  switchTrackOn: {
-    backgroundColor: theme.color.teal,
-    borderColor: theme.color.teal
-  },
-  switchThumb: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: theme.color.muted,
-    alignSelf: 'flex-start'
-  },
-  switchThumbOn: {
-    backgroundColor: theme.color.textOnAccent,
-    alignSelf: 'flex-end'
-  },
-  rowDivider: {
-    height: 1,
-    backgroundColor: theme.color.border,
-    marginHorizontal: 14
-  },
-  langPill: {
-    color: theme.color.teal,
-    fontSize: 12,
+  sosChipText: {
+    color: theme.color.textOnSos,
+    fontSize: 11,
     fontFamily: theme.font.bold,
-    backgroundColor: theme.color.tealSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: theme.radius.pill
+    letterSpacing: 0.5
   },
-  signInBtn: {
-    minHeight: 52,
-    marginTop: 18,
+  thread: { flex: 1 },
+  threadContent: {
+    paddingHorizontal: theme.layout.screenPadding,
+    paddingVertical: theme.spacing.lg,
+    gap: theme.spacing.sm,
+    flexGrow: 1
+  },
+  skeletonStack: { gap: theme.spacing.md },
+  skeletonBubble: {
+    height: 48,
+    width: '72%',
     borderRadius: theme.radius.lg,
     backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
-    borderColor: theme.color.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9
+    borderColor: theme.color.border
   },
-  signInBtnText: {
+  skeletonLeft: { alignSelf: 'flex-start' },
+  skeletonRight: { alignSelf: 'flex-end' },
+  emptyCard: {
+    marginTop: theme.spacing.xl,
+    borderRadius: theme.radius.xl,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    padding: theme.spacing.xl,
+    alignItems: 'center',
+    gap: theme.spacing.sm
+  },
+  emptyTitle: {
     color: theme.color.white,
+    fontSize: 16,
+    fontFamily: theme.font.bold,
+    marginTop: theme.spacing.xs
+  },
+  emptyBody: {
+    color: theme.color.muted,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    fontFamily: theme.font.regular
+  },
+  emptyCta: {
+    marginTop: theme.spacing.sm,
+    minHeight: 44,
+    paddingHorizontal: theme.spacing.xl,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.primary,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  emptyCtaText: {
+    color: theme.color.textOnAccent,
     fontSize: 14,
     fontFamily: theme.font.bold
   },
-  pressed: {
-    opacity: 0.88
+  bubbleRow: { flexDirection: 'row', width: '100%' },
+  bubbleRowMine: { justifyContent: 'flex-end' },
+  bubbleRowOther: { justifyContent: 'flex-start' },
+  bubble: {
+    maxWidth: '82%',
+    borderRadius: theme.radius.lg,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: 10
+  },
+  bubbleMine: {
+    backgroundColor: theme.color.primary
+  },
+  bubbleOther: {
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border
+  },
+  senderName: {
+    color: theme.color.blush,
+    fontSize: 10,
+    fontFamily: theme.font.bold,
+    marginBottom: 3
+  },
+  bubbleText: {
+    color: theme.color.white,
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: theme.font.regular
+  },
+  bubbleTextMine: {
+    color: theme.color.textOnAccent,
+    fontFamily: theme.font.semibold
+  },
+  errorBox: {
+    marginTop: theme.spacing.md,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.sosSoft,
+    borderWidth: 1,
+    borderColor: theme.color.sosBorder,
+    padding: theme.spacing.md
+  },
+  errorText: {
+    color: theme.color.sosSubtext,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  composerArea: {
+    borderTopWidth: 1,
+    borderTopColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.md,
+    gap: theme.spacing.sm
+  },
+  quickRow: {
+    paddingHorizontal: theme.layout.screenPadding,
+    gap: theme.spacing.sm
+  },
+  quickChip: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: 7,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border
+  },
+  quickChipText: {
+    color: theme.color.textSecondary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.layout.screenPadding,
+    gap: theme.spacing.sm
+  },
+  input: {
+    flex: 1,
+    minHeight: theme.touchTarget,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    paddingHorizontal: theme.spacing.md,
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.regular
+  },
+  sendBtn: {
+    width: theme.touchTarget,
+    height: theme.touchTarget,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.primary,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  sendBtnDisabled: {
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border
   }
 });

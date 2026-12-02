@@ -62,6 +62,13 @@ export const CaptainSchema = z.object({
 });
 export type Captain = z.infer<typeof CaptainSchema>;
 
+export const CaptainApprovalClaimsSchema = z
+  .object({
+    captainApproved: z.literal(true),
+    womenCaptain: z.literal(true)
+  })
+  .passthrough();
+
 export const RideRequestSchema = z.object({
   rideId: z.string().min(1).max(128),
   riderUid: z.string().min(1).max(128),
@@ -155,4 +162,3 @@ export const RideChatMessageSchema = z.object({
   createdAt: z.number().int().nonnegative()
 });
 export type RideChatMessage = z.infer<typeof RideChatMessageSchema>;
-

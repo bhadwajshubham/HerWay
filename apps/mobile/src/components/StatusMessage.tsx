@@ -1,5 +1,5 @@
-import { AlertCircle, Inbox, LoaderCircle } from 'lucide-react-native';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { AlertCircle, Inbox } from 'lucide-react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { theme } from '../theme';
 
 interface StatusMessageProps {
@@ -9,51 +9,72 @@ interface StatusMessageProps {
 }
 
 export function StatusMessage({ kind, title, detail }: StatusMessageProps) {
-  const Icon = kind === 'error' ? AlertCircle : kind === 'empty' ? Inbox : LoaderCircle;
+  const isError = kind === 'error';
+
   return (
     <View
-      accessibilityRole={kind === 'error' ? 'alert' : 'text'}
-      style={{
-        minHeight: 72,
-        borderRadius: 18,
-        borderWidth: 1,
-        borderColor: kind === 'error' ? '#6B3A36' : theme.color.borderDark,
-        backgroundColor: theme.color.surfaceDarkRaised,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 14,
-        marginTop: 10
-      }}
+      accessibilityRole={isError ? 'alert' : 'text'}
+      style={[styles.card, isError && styles.cardError]}
     >
-      {kind === 'loading' ? (
-        <ActivityIndicator color={theme.color.teal} accessibilityLabel={title} />
-      ) : (
-        <Icon size={20} color={kind === 'error' ? '#FFC5BD' : theme.color.teal} />
-      )}
-      <View style={{ flex: 1, marginLeft: 11 }}>
-        <Text
-          style={{
-            color: theme.color.white,
-            fontSize: 14,
-            fontFamily: theme.font.bold
-          }}
-        >
-          {title}
-        </Text>
-        {detail ? (
-          <Text
-            style={{
-              color: '#A7A7AD',
-              fontSize: 12,
-              lineHeight: 18,
-              marginTop: 3,
-              fontFamily: theme.font.regular
-            }}
-          >
-            {detail}
-          </Text>
-        ) : null}
+      <View style={[styles.iconWrap, isError && styles.iconWrapError]}>
+        {kind === 'loading' ? (
+          <ActivityIndicator size="small" color={theme.color.teal} accessibilityLabel={title} />
+        ) : isError ? (
+          <AlertCircle size={18} color={theme.color.danger} />
+        ) : (
+          <Inbox size={18} color={theme.color.teal} />
+        )}
+      </View>
+      <View style={styles.copy}>
+        <Text style={styles.title}>{title}</Text>
+        {detail ? <Text style={styles.detail}>{detail}</Text> : null}
       </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  card: {
+    minHeight: 72,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: theme.layout.cardGap,
+    marginTop: theme.layout.cardGap
+  },
+  cardError: {
+    borderColor: 'rgba(239, 68, 68, 0.45)',
+    backgroundColor: theme.color.surfaceRaised
+  },
+  iconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.tealSoft,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  iconWrapError: {
+    backgroundColor: theme.color.dangerSoft
+  },
+  copy: {
+    flex: 1
+  },
+  title: {
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.bold
+  },
+  detail: {
+    color: theme.color.muted,
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 2,
+    fontFamily: theme.font.regular
+  }
+});

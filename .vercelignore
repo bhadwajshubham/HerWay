@@ -1,0 +1,14 @@
+.kilo
+.npm-cache
+.turbo
+.agents
+.vercel
+**/.vercel
+**/.env*
+*.jks
+apps/mobile/firebase/google-services.json
+apps/mobile/firebase/GoogleService-Info.plist
+Generated Image July 30, 2026 - 1_20AM.png
+Generated Image July 30, 2026 - 1_34AM.png
+Generated Image July 30, 2026 - 1_39AM.png
+HerWay_Abstract.docx

@@ -22,6 +22,7 @@ import {
   type PoolStatus
 } from '@herway/shared';
 import { getFirestoreDb } from './client';
+import { assertClientRideWritesDisabled } from './rideWritePolicy';
 
 const POOLS = 'ridePools';
 
@@ -55,6 +56,7 @@ export async function createPool(
   host: { uid: string; displayName: string },
   input: PoolCreate
 ): Promise<string> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   const members: PoolMember[] = [
     { uid: host.uid, displayName: host.displayName, joinedAt: Date.now() }
@@ -96,10 +98,41 @@ export function subscribeOpenPools(
   );
 }
 
+export function subscribeOpenPoolsWithDailyStatus(
+  onChange: (
+    pools: Pool[],
+    dailyStatusByPool: Record<string, Record<string, PoolDailyStatusValue>>
+  ) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  const db = getFirestoreDb();
+  const q = query(
+    collection(db, POOLS),
+    where('status', 'in', ['OPEN', 'FULL']),
+    orderBy('departureAt', 'asc'),
+    limit(25)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const mappedPools: Pool[] = [];
+      const dailyMap: Record<string, Record<string, PoolDailyStatusValue>> = {};
+      for (const entry of snapshot.docs) {
+        const data = entry.data();
+        mappedPools.push(mapPool(entry.id, data));
+        dailyMap[entry.id] = extractPoolDailyStatuses(data);
+      }
+      onChange(mappedPools, dailyMap);
+    },
+    (error) => onError?.(error)
+  );
+}
+
 export async function joinPool(
   poolId: string,
   member: { uid: string; displayName: string }
 ): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, POOLS, poolId);
@@ -120,6 +153,7 @@ export async function joinPool(
 }
 
 export async function leavePool(poolId: string, uid: string): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, POOLS, poolId);
@@ -133,7 +167,10 @@ export async function leavePool(poolId: string, uid: string): Promise<void> {
   });
 }
 
+export type PoolDailyStatusValue = 'riding' | 'wfh' | 'delayed';
+
 export async function closePool(poolId: string, hostUid: string): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, POOLS, poolId);
@@ -143,4 +180,49 @@ export async function closePool(poolId: string, hostUid: string): Promise<void> 
     if (pool.hostUid !== hostUid) throw new Error('Only the host can close this pool');
     transaction.update(ref, { status: 'CLOSED' });
   });
+}
+
+export async function setPoolDailyStatus(
+  poolId: string,
+  uid: string,
+  status: PoolDailyStatusValue
+): Promise<void> {
+  assertClientRideWritesDisabled();
+  const db = getFirestoreDb();
+  const ref = doc(db, POOLS, poolId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists()) throw new Error('Pool no longer exists');
+    const data = snapshot.data();
+    const hostUid = String(data.hostUid ?? '');
+    const members = Array.isArray(data.members) ? (data.members as PoolMember[]) : [];
+    const isParticipant = hostUid === uid || members.some((entry) => entry.uid === uid);
+    if (!isParticipant) {
+      throw new Error('Only pool participants can update today’s commute status');
+    }
+    transaction.update(ref, {
+      [`dailyStatus.${uid}`]: {
+        status,
+        updatedAt: Date.now()
+      },
+      updatedAt: serverTimestamp()
+    });
+  });
+}
+
+export function extractPoolDailyStatuses(
+  rawData: Record<string, unknown>
+): Record<string, PoolDailyStatusValue> {
+  const daily = rawData.dailyStatus;
+  if (typeof daily !== 'object' || daily === null) return {};
+  const result: Record<string, PoolDailyStatusValue> = {};
+  for (const [uid, entry] of Object.entries(daily as Record<string, unknown>)) {
+    if (typeof entry === 'object' && entry !== null && 'status' in entry) {
+      const val = (entry as { status?: unknown }).status;
+      if (val === 'riding' || val === 'wfh' || val === 'delayed') {
+        result[uid] = val;
+      }
+    }
+  }
+  return result;
 }

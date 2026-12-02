@@ -16,18 +16,6 @@ export async function ensureCaptainProfile(
 ): Promise<Captain> {
   const db = getFirestoreDb();
   const ref = doc(db, PROFILES, uid);
-  const existing = await getDoc(ref);
-  if (existing.exists()) {
-    const data = existing.data();
-    return {
-      uid,
-      displayName: String(data.displayName),
-      vehicle: String(data.vehicle),
-      plate: String(data.plate),
-      rating: Number(data.rating ?? 5),
-      womenCaptain: true
-    };
-  }
   const captain: Captain = {
     uid,
     displayName: input.displayName.trim(),
@@ -36,7 +24,7 @@ export async function ensureCaptainProfile(
     rating: 5,
     womenCaptain: true
   };
-  await setDoc(ref, { ...captain, createdAt: Date.now() });
+  await setDoc(ref, { ...captain, updatedAt: Date.now() }, { merge: true });
   return captain;
 }
 

@@ -1,6 +1,7 @@
 import { doc, onSnapshot, setDoc, type Unsubscribe } from 'firebase/firestore';
 import type { GeoPoint } from '@herway/shared';
 import { getFirestoreDb } from './client';
+import { assertClientRideWritesDisabled } from './rideWritePolicy';
 
 const LIVE = 'liveLocation';
 const CURRENT = 'current';
@@ -11,6 +12,7 @@ export interface LiveFix {
 }
 
 export async function publishLiveLocation(rideId: string, point: GeoPoint): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await setDoc(doc(db, 'rideRequests', rideId, LIVE, CURRENT), {
     lat: point.lat,

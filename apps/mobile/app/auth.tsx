@@ -1,97 +1,101 @@
-import { useState } from 'react';
-import { Platform, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowRight, Check, Lock, Mail, Phone, ShieldCheck, UserRound } from 'lucide-react-native';
+import { ArrowRight, Lock, Phone, ShieldCheck } from 'lucide-react-native';
+import { PhoneE164Schema } from '@herway/shared';
 import {
-  createEmailAccount,
+  completeWebGoogleRedirect,
   createFirebaseGoogleProvider,
   createFirebaseOtpProvider,
   firebaseAuthErrorDetail,
   firebaseAuthFailureMessage,
-  signInWithEmailAccount
+  GoogleRedirectStartedError,
+  type PhoneOtpSession
 } from '../src/auth/firebaseClient';
-import { PhoneE164Schema } from '@herway/shared';
-import { theme } from '../src/theme';
-import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
-import { ScreenHeader } from '../src/components/ScreenHeader';
 import { saveFirebaseIdToken } from '../src/auth/session';
-import { getApiUrl } from '../src/config/apiUrl';
-import { useAuth } from '../src/firebase/useAuth';
-import { useIdentity } from '../src/firebase/useIdentity';
+import { SpringPressable } from '../src/components/SpringPressable';
+import { theme } from '../src/theme';
 
-function makeIdempotencyKey(): string {
-  return `auth-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+function normalizeIndianPhone(raw: string): string {
+  const cleaned = raw.replace(/[\s()-]/g, '').trim();
+  if (!cleaned) return '';
+  if (cleaned.startsWith('+')) return cleaned;
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
+  return `+${digits}`;
 }
 
 export default function AuthScreen() {
   const router = useRouter();
-  const { signOutUser } = useAuth();
-  const identity = useIdentity();
-
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [phone, setPhone] = useState('+91');
+  const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
+  const [confirmation, setConfirmation] = useState<PhoneOtpSession | null>(null);
+  const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [isErrorStatus, setIsErrorStatus] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [confirmation, setConfirmation] = useState<{
-    confirm(code: string): Promise<{ user: { getIdToken(): Promise<string> } }>;
-  } | null>(null);
-
-  const verifyWithApiBestEffort = async (idToken: string): Promise<void> => {
-    const apiUrl = getApiUrl();
-    if (Platform.OS !== 'web' && (apiUrl.includes('127.0.0.1') || apiUrl.includes('localhost'))) {
-      return;
-    }
-    try {
-      const response = await fetch(`${apiUrl}/api/v1/auth/firebase/verify`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'idempotency-key': makeIdempotencyKey() },
-        body: JSON.stringify({ idToken })
-      });
-      if (response.status === 401 || response.status === 403) {
-        throw Object.assign(new Error('Server denied the Firebase identity'), {
-          code: 'auth/unauthorized-domain'
-        });
-      }
-    } catch (error) {
-      const code =
-        typeof (error as { code?: unknown })?.code === 'string'
-          ? (error as { code: string }).code
-          : '';
-      if (code === 'auth/unauthorized-domain') throw error;
-    }
-  };
 
   const completeSession = async (idToken: string): Promise<void> => {
+    await saveFirebaseIdToken(idToken);
     router.replace('/');
-    void saveFirebaseIdToken(idToken).then(() => verifyWithApiBestEffort(idToken));
   };
 
-  const submitEmailAuth = async () => {
+  useEffect(() => {
+    let active = true;
+    void completeWebGoogleRedirect().then(async (result) => {
+      if (!active || !result) return;
+      try {
+        const idToken = await result.user.getIdToken();
+        await completeSession(idToken);
+      } catch (error) {
+        if (!active) return;
+        setIsErrorStatus(true);
+        setStatus(firebaseAuthErrorDetail(error));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const sendOtp = async () => {
     if (busy) return;
-    if (!email.trim().includes('@') || password.length < 6) {
+    const normalized = normalizeIndianPhone(phone);
+    const phoneResult = PhoneE164Schema.safeParse(normalized);
+    if (!phoneResult.success) {
       setIsErrorStatus(true);
-      setStatus('Enter a valid email and a password of at least 6 characters.');
-      return;
-    }
-    if (mode === 'signup' && name.trim().length < 2) {
-      setIsErrorStatus(true);
-      setStatus('Enter your name to create your HerWay account.');
+      setStatus('Enter a valid 10-digit mobile number (e.g. 9876543210).');
       return;
     }
     setStatus('');
     setIsErrorStatus(false);
     setBusy(true);
     try {
-      const credential =
-        mode === 'signup'
-          ? await createEmailAccount(email, password, name)
-          : await signInWithEmailAccount(email, password);
+      const result = await createFirebaseOtpProvider('herway-recaptcha').sendOtp(phoneResult.data);
+      setConfirmation(result);
+      setIsErrorStatus(false);
+      setStatus(`6-digit OTP sent to ${phoneResult.data}`);
+    } catch (error) {
+      setIsErrorStatus(true);
+      setStatus(firebaseAuthErrorDetail(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyOtp = async () => {
+    if (!confirmation || busy) return;
+    const cleanOtp = otp.replace(/\D/g, '');
+    if (!/^[0-9]{6}$/.test(cleanOtp)) {
+      setIsErrorStatus(true);
+      setStatus(firebaseAuthFailureMessage('invalid'));
+      return;
+    }
+    setStatus('Verifying code...');
+    setIsErrorStatus(false);
+    setBusy(true);
+    try {
+      const credential = await confirmation.confirm(cleanOtp);
       const idToken = await credential.user.getIdToken();
       await completeSession(idToken);
     } catch (error) {
@@ -112,52 +116,11 @@ export default function AuthScreen() {
       const idToken = await credential.user.getIdToken();
       await completeSession(idToken);
     } catch (error) {
-      setIsErrorStatus(true);
-      setStatus(firebaseAuthErrorDetail(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const sendOtp = async () => {
-    if (busy) return;
-    const phoneResult = PhoneE164Schema.safeParse(phone);
-    if (!phoneResult.success) {
-      setIsErrorStatus(true);
-      setStatus(firebaseAuthFailureMessage('invalid'));
-      return;
-    }
-    setStatus('');
-    setIsErrorStatus(false);
-    setBusy(true);
-    try {
-      const result = await createFirebaseOtpProvider('herway-recaptcha').sendOtp(phoneResult.data);
-      setConfirmation(result);
-      setIsErrorStatus(false);
-      setStatus('Code sent securely');
-    } catch (error) {
-      setIsErrorStatus(true);
-      setStatus(firebaseAuthErrorDetail(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const verifyOtp = async () => {
-    if (!confirmation || busy) return;
-    if (!/^[0-9]{6}$/.test(otp)) {
-      setIsErrorStatus(true);
-      setStatus(firebaseAuthFailureMessage('invalid'));
-      return;
-    }
-    setStatus('Verifying...');
-    setIsErrorStatus(false);
-    setBusy(true);
-    try {
-      const credential = await confirmation.confirm(otp);
-      const idToken = await credential.user.getIdToken();
-      await completeSession(idToken);
-    } catch (error) {
+      if (error instanceof GoogleRedirectStartedError) {
+        setIsErrorStatus(false);
+        setStatus('Redirecting to Google sign-in...');
+        return;
+      }
       setIsErrorStatus(true);
       setStatus(firebaseAuthErrorDetail(error));
     } finally {
@@ -174,128 +137,81 @@ export default function AuthScreen() {
         bounces={false}
         showsVerticalScrollIndicator={false}
       >
-        <ScreenHeader badge="SIGN IN" tone="teal" />
-
-        <View style={styles.heroBlock}>
-          <View style={styles.brandRow}>
-            <View style={styles.brandIcon}>
-              <ShieldCheck size={20} color={theme.color.textOnAccent} strokeWidth={2.2} />
+        <View style={styles.heroCenter}>
+          <View style={styles.emblemOuter}>
+            <View style={styles.emblemInner}>
+              <ShieldCheck size={24} color={theme.color.primary} strokeWidth={2.2} />
             </View>
-            <Text style={styles.brandName}>HerWay</Text>
           </View>
 
-          <Text style={styles.eyebrow}>WELCOME</Text>
-          <Text style={styles.heroTitle}>
-            Move with{`\n`}confidence.
+          <View style={styles.brandWordmarkRow}>
+            <Text accessibilityRole="header" style={styles.brandWordmark}>
+              HerWay
+            </Text>
+            <View style={styles.brandDot} />
+          </View>
+
+          <Text style={styles.heroTitle}>Welcome to Sanctuary</Text>
+          <Text style={styles.heroSubtitle}>
+            Private, verified transit designed for women in Hyderabad.
           </Text>
+
+          <View style={styles.vettedPill}>
+            <ShieldCheck size={12} color={theme.color.verified} />
+            <Text style={styles.vettedText}>WOMEN-ONLY • VERIFIED COMMUNITY</Text>
+          </View>
         </View>
 
-        {identity.ready ? (
-          <View style={styles.signedInCard}>
-            <Text style={styles.signedInTitle}>Signed in as {identity.displayName}</Text>
-            <Text style={styles.signedInSub}>
-              Verified session active for rides, captain dispatch, and SOS.
-            </Text>
-            <View style={styles.signedInActions}>
-              <SpringPressable
-                onPress={() => router.replace('/')}
-                accessibilityRole="button"
-                style={styles.primaryCtaInline}
-              >
-                <Text style={styles.primaryCtaText}>Continue to Home</Text>
-              </SpringPressable>
-              <SpringPressable
-                onPress={() => void signOutUser()}
-                accessibilityRole="button"
-                style={styles.signOutBtn}
-              >
-                <Text style={styles.signOutText}>Sign out</Text>
-              </SpringPressable>
-            </View>
-          </View>
-        ) : null}
-
         <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text accessibilityRole="header" style={styles.cardTitle}>
-              {mode === 'signin' ? 'Sign in securely' : 'Create account'}
-            </Text>
-            <View style={styles.privatePill}>
-              <Check size={13} color={theme.color.teal} strokeWidth={2.6} />
-              <Text style={styles.privateText}>Private</Text>
+          <Text style={styles.cardHeading}>Mobile Phone Verification</Text>
+
+          <View style={styles.phoneInputRow}>
+            <View style={styles.countryChip}>
+              <Text style={styles.countryText}>IN +91</Text>
             </View>
+            <TextInput
+              value={phone}
+              onChangeText={setPhone}
+              keyboardType="phone-pad"
+              editable={!busy}
+              placeholder="98765 43210"
+              placeholderTextColor={theme.color.muted}
+              accessibilityLabel="Mobile phone number"
+              style={styles.phoneField}
+            />
+            <Lock size={15} color={theme.color.primary} />
           </View>
 
-          <View style={styles.modeRow}>
-            <SpringPressable
-              onPress={() => setMode('signin')}
-              accessibilityRole="button"
-              style={[styles.modeChip, mode === 'signin' && styles.modeChipActive]}
-            >
-              <Text style={[styles.modeText, mode === 'signin' && styles.modeTextActive]}>
-                Sign in
-              </Text>
-            </SpringPressable>
-            <SpringPressable
-              onPress={() => setMode('signup')}
-              accessibilityRole="button"
-              style={[styles.modeChip, mode === 'signup' && styles.modeChipActive]}
-            >
-              <Text style={[styles.modeText, mode === 'signup' && styles.modeTextActive]}>
-                Create account
-              </Text>
-            </SpringPressable>
-          </View>
-
-          {mode === 'signup' ? (
-            <>
-              <Text style={styles.fieldLabel}>FULL NAME</Text>
-              <View style={styles.inputWrap}>
-                <UserRound size={18} color={theme.color.teal} strokeWidth={2} />
-                <TextInput
-                  value={name}
-                  onChangeText={setName}
-                  placeholder="e.g. Ananya Sharma"
-                  placeholderTextColor={theme.color.muted}
-                  accessibilityLabel="Full name"
-                  style={styles.inputField}
-                />
+          {confirmation ? (
+            <View style={styles.otpSection}>
+              <View style={styles.otpHeaderRow}>
+                <Text style={styles.fieldLabel}>6-DIGIT SMS PASSCODE</Text>
+                <SpringPressable
+                  onPress={() => {
+                    setConfirmation(null);
+                    setOtp('');
+                    setStatus('');
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.changeLink}>Change number</Text>
+                </SpringPressable>
               </View>
-            </>
+              <TextInput
+                value={otp}
+                onChangeText={setOtp}
+                keyboardType="number-pad"
+                maxLength={6}
+                placeholder="• • • • • •"
+                placeholderTextColor={theme.color.muted}
+                accessibilityLabel="One-time password"
+                style={styles.otpInput}
+              />
+            </View>
           ) : null}
 
-          <Text style={[styles.fieldLabel, styles.fieldGap]}>EMAIL</Text>
-          <View style={styles.inputWrap}>
-            <Mail size={18} color={theme.color.teal} strokeWidth={2} />
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="name@herway.app"
-              placeholderTextColor={theme.color.muted}
-              accessibilityLabel="Email address"
-              style={styles.inputField}
-            />
-          </View>
-
-          <Text style={[styles.fieldLabel, styles.fieldGap]}>PASSWORD</Text>
-          <View style={styles.inputWrap}>
-            <Lock size={18} color={theme.color.teal} strokeWidth={2} />
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              placeholder="Minimum 6 characters"
-              placeholderTextColor={theme.color.muted}
-              accessibilityLabel="Password"
-              style={styles.inputField}
-            />
-          </View>
-
           <SpringPressable
-            onPress={() => void submitEmailAuth()}
+            onPress={() => void (confirmation ? verifyOtp() : sendOtp())}
             disabled={busy}
             accessibilityRole="button"
             style={({ pressed }) => [styles.primaryCta, (pressed || busy) && styles.pressed]}
@@ -303,246 +219,236 @@ export default function AuthScreen() {
             <Text style={styles.primaryCtaText}>
               {busy
                 ? 'Please wait...'
-                : mode === 'signup'
-                  ? 'Create verified account'
-                  : 'Sign in with email'}
+                : confirmation
+                  ? 'Verify & Continue'
+                  : 'Continue with Mobile'}
             </Text>
-            <ArrowRight size={18} color={theme.color.textOnAccent} strokeWidth={2.2} />
+            <ArrowRight size={17} color={theme.color.textOnAccent} strokeWidth={2.4} />
           </SpringPressable>
 
-          {true ? (
-            <>
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>or continue with</Text>
-                <View style={styles.dividerLine} />
-              </View>
+          <View style={styles.smsHintRow}>
+            <Phone size={12} color={theme.color.muted} />
+            <Text style={styles.smsHintText}>
+              We send a 6-digit SMS passcode to verify your account.
+            </Text>
+          </View>
+        </View>
 
-              <SpringPressable
-                onPress={() => void signInWithGoogle()}
-                disabled={busy}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.googleBtn,
-                  (pressed || busy) && styles.pressed,
-                  pressed && styles.googleBtnPressed
-                ]}
-              >
-                <View style={styles.googleBadge}>
-                  <Text style={styles.googleBadgeText}>G</Text>
-                </View>
-                <Text style={styles.googleBtnText}>Continue with Google</Text>
-              </SpringPressable>
+        <View style={styles.dividerRow}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>OR CONTINUE WITH</Text>
+          <View style={styles.dividerLine} />
+        </View>
 
-              <Text style={[styles.fieldLabel, styles.fieldGap]}>MOBILE NUMBER (OTP)</Text>
-              <View style={styles.inputWrap}>
-                <Phone size={18} color={theme.color.teal} strokeWidth={2} />
-                <TextInput
-                  value={phone}
-                  onChangeText={setPhone}
-                  keyboardType="phone-pad"
-                  placeholder="+91 98765 43210"
-                  placeholderTextColor={theme.color.muted}
-                  accessibilityLabel="Phone number in international format"
-                  style={styles.inputField}
-                />
-              </View>
+        <SpringPressable
+          onPress={() => void signInWithGoogle()}
+          disabled={busy}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.providerBtn, (pressed || busy) && styles.pressed]}
+        >
+          <View style={styles.providerLeft}>
+            <View style={styles.googleBadge}>
+              <Text style={styles.googleBadgeText}>G</Text>
+            </View>
+            <Text style={styles.providerBtnText}>Continue with Google</Text>
+          </View>
+          <ArrowRight size={16} color={theme.color.muted} />
+        </SpringPressable>
 
-              {confirmation ? (
-                <>
-                  <Text style={[styles.fieldLabel, styles.fieldGap]}>6-DIGIT CODE</Text>
-                  <TextInput
-                    value={otp}
-                    onChangeText={setOtp}
-                    keyboardType="number-pad"
-                    maxLength={6}
-                    placeholder="••••••"
-                    placeholderTextColor={theme.color.muted}
-                    accessibilityLabel="One-time password"
-                    style={styles.otpInput}
-                  />
-                </>
-              ) : null}
-
-              <SpringPressable
-                onPress={() => void (confirmation ? verifyOtp() : sendOtp())}
-                disabled={busy}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.secondaryCta, (pressed || busy) && styles.pressed]}
-              >
-                <Text style={styles.secondaryCtaText}>
-                  {confirmation ? 'Verify OTP code' : 'Send OTP code'}
-                </Text>
-              </SpringPressable>
-            </>
-          ) : null}
-
-          {status ? (
+        {status ? (
+          <View style={[styles.statusBox, isErrorStatus && styles.statusBoxError]}>
             <Text
               accessibilityRole="alert"
               style={[styles.statusText, isErrorStatus && styles.statusError]}
             >
               {status}
             </Text>
-          ) : null}
+          </View>
+        ) : null}
+
+        <View style={styles.trustFooter}>
+          <View style={styles.trustIconWrap}>
+            <ShieldCheck size={16} color={theme.color.verified} />
+          </View>
+          <View style={styles.trustCopy}>
+            <Text style={styles.trustTitle}>HerWay Safety Promise</Text>
+            <Text style={styles.trustBody}>
+              Verified phone and Google sign-in. We never share your personal number or trip logs
+              with third parties.
+            </Text>
+          </View>
         </View>
       </ScrollView>
-      <StickyBottomNavigation />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: theme.color.surface },
-  scroll: { width: '100%' },
+  screen: {
+    flex: 1,
+    backgroundColor: theme.color.surface
+  },
+  scroll: {
+    width: '100%'
+  },
   content: {
     flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: theme.layout.screenPadding,
-    paddingTop: 16,
-    paddingBottom: 112
+    paddingVertical: 28
   },
-  heroBlock: { marginTop: 20, marginBottom: 18 },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.color.teal,
+  heroCenter: {
+    alignItems: 'center',
+    marginBottom: 24
+  },
+  emblemOuter: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  brandName: {
-    color: theme.color.white,
-    fontSize: 20,
-    fontFamily: theme.font.bold,
+  emblemInner: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: theme.color.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.color.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  brandWordmarkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 14
+  },
+  brandWordmark: {
+    color: theme.color.blush,
+    fontSize: 28,
+    lineHeight: 32,
+    fontFamily: theme.font.serif,
+    fontWeight: '700',
     letterSpacing: -0.3
   },
-  eyebrow: {
-    color: theme.color.teal,
-    fontSize: 12,
-    fontFamily: theme.font.bold,
-    letterSpacing: 1,
-    marginTop: 18
+  brandDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: theme.color.primary,
+    marginTop: 4
   },
   heroTitle: {
     color: theme.color.white,
-    fontSize: 30,
-    lineHeight: 36,
-    fontFamily: theme.font.bold,
-    letterSpacing: -0.6,
-    marginTop: 6
+    fontSize: 24,
+    lineHeight: 30,
+    fontFamily: theme.font.serif,
+    fontWeight: '600',
+    marginTop: 4,
+    textAlign: 'center'
   },
-  signedInCard: {
-    marginBottom: 14,
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.tealSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
-    padding: 16
-  },
-  signedInTitle: { color: theme.color.white, fontSize: 16, fontFamily: theme.font.bold },
-  signedInSub: {
+  heroSubtitle: {
     color: theme.color.muted,
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 19,
     fontFamily: theme.font.regular,
-    marginTop: 4
+    textAlign: 'center',
+    marginTop: 6,
+    maxWidth: 280
   },
-  signedInActions: { flexDirection: 'row', gap: 10, marginTop: 12 },
-  primaryCtaInline: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.color.teal,
+  vettedPill: {
+    marginTop: 14,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center'
-  },
-  signOutBtn: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: theme.radius.md,
+    gap: 6,
+    backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
     borderColor: theme.color.border,
-    backgroundColor: theme.color.surface,
-    alignItems: 'center',
-    justifyContent: 'center'
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6
   },
-  signOutText: { color: theme.color.white, fontSize: 13, fontFamily: theme.font.semibold },
+  vettedText: {
+    color: theme.color.textSecondary,
+    fontSize: 10,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.8
+  },
   card: {
     borderRadius: theme.radius.xxl,
     backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
-    borderColor: theme.color.border,
-    padding: 18
+    borderColor: theme.color.borderAccent,
+    padding: 16
   },
-  cardHeaderRow: {
+  cardHeading: {
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.bold,
+    marginBottom: 12
+  },
+  phoneInputRow: {
+    height: 54,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    paddingHorizontal: 10,
     gap: 10
   },
-  cardTitle: {
-    color: theme.color.white,
-    fontSize: 20,
-    fontFamily: theme.font.bold,
-    letterSpacing: -0.3
-  },
-  privatePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.tealSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
+  countryChip: {
+    height: 36,
     paddingHorizontal: 10,
-    paddingVertical: 5
-  },
-  privateText: { color: theme.color.teal, fontSize: 12, fontFamily: theme.font.bold },
-  modeRow: { flexDirection: 'row', gap: 8, marginTop: 14, marginBottom: 14 },
-  modeChip: {
-    flex: 1,
-    minHeight: 40,
     borderRadius: theme.radius.md,
+    backgroundColor: theme.color.surface,
     borderWidth: 1,
     borderColor: theme.color.border,
-    backgroundColor: theme.color.surface,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  modeChipActive: { borderColor: theme.color.teal, backgroundColor: theme.color.tealSoft },
-  modeText: { color: theme.color.muted, fontSize: 13, fontFamily: theme.font.semibold },
-  modeTextActive: { color: theme.color.teal, fontFamily: theme.font.bold },
-  fieldLabel: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.5,
-    marginBottom: 6
+  countryText: {
+    color: theme.color.white,
+    fontSize: 12,
+    fontFamily: theme.font.bold
   },
-  fieldGap: { marginTop: 12 },
-  inputWrap: {
-    height: 52,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surface,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    gap: 10
-  },
-  inputField: {
+  phoneField: {
     flex: 1,
     height: '100%',
     color: theme.color.white,
     fontSize: 15,
     fontFamily: theme.font.semibold
   },
+  otpSection: {
+    marginTop: 12
+  },
+  otpHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6
+  },
+  fieldLabel: {
+    color: theme.color.muted,
+    fontSize: 11,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.6
+  },
+  changeLink: {
+    color: theme.color.primary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
   otpInput: {
     height: 52,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: theme.color.border,
+    borderColor: theme.color.primaryBorder,
     backgroundColor: theme.color.surface,
     color: theme.color.white,
     textAlign: 'center',
@@ -551,10 +457,10 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.bold
   },
   primaryCta: {
-    height: 54,
-    marginTop: 16,
+    height: 52,
+    marginTop: 14,
     borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.teal,
+    backgroundColor: theme.color.primary,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -565,51 +471,126 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: theme.font.bold
   },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', marginVertical: 16, gap: 12 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: theme.color.border },
-  dividerText: { color: theme.color.muted, fontSize: 12, fontFamily: theme.font.semibold },
-  googleBtn: {
-    height: 50,
+  smsHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    justifyContent: 'center'
+  },
+  smsHintText: {
+    color: theme.color.muted,
+    fontSize: 11,
+    fontFamily: theme.font.regular
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 18,
+    gap: 12
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: theme.color.border
+  },
+  dividerText: {
+    color: theme.color.muted,
+    fontSize: 11,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.8
+  },
+  providerBtn: {
+    height: 54,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
     borderColor: theme.color.border,
-    backgroundColor: theme.color.surface,
+    backgroundColor: theme.color.surfaceRaised,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10
+    justifyContent: 'space-between',
+    paddingHorizontal: 14
   },
-  googleBtnPressed: { borderColor: theme.color.teal },
+  providerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12
+  },
   googleBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: theme.color.muted,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  googleBadgeText: { color: theme.color.white, fontSize: 12, fontFamily: theme.font.bold },
-  googleBtnText: { color: theme.color.white, fontSize: 14, fontFamily: theme.font.semibold },
-  secondaryCta: {
-    height: 48,
-    marginTop: 12,
-    borderRadius: theme.radius.lg,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.color.surfaceElevated,
     borderWidth: 1,
-    borderColor: theme.color.teal,
-    backgroundColor: theme.color.surface,
+    borderColor: theme.color.border,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  secondaryCtaText: { color: theme.color.teal, fontSize: 14, fontFamily: theme.font.bold },
-  statusText: {
-    color: theme.color.teal,
-    textAlign: 'center',
+  googleBadgeText: {
+    color: theme.color.white,
     fontSize: 13,
-    lineHeight: 19,
-    fontFamily: theme.font.semibold,
-    marginTop: 12
+    fontFamily: theme.font.bold
   },
-  statusError: { color: theme.color.danger },
-  pressed: { opacity: 0.88 }
+  providerBtnText: {
+    color: theme.color.white,
+    fontSize: 14,
+    fontFamily: theme.font.semibold
+  },
+  statusBox: {
+    marginTop: 14,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.color.primaryBorder,
+    padding: 12
+  },
+  statusBoxError: {
+    backgroundColor: theme.color.dangerSoft,
+    borderColor: theme.color.sosBorder
+  },
+  statusText: {
+    color: theme.color.blush,
+    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: theme.font.semibold
+  },
+  statusError: {
+    color: theme.color.sosSubtext
+  },
+  trustFooter: {
+    marginTop: 22,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 6
+  },
+  trustIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  trustCopy: {
+    flex: 1
+  },
+  trustTitle: {
+    color: theme.color.white,
+    fontSize: 12,
+    fontFamily: theme.font.bold
+  },
+  trustBody: {
+    color: theme.color.muted,
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: theme.font.regular,
+    marginTop: 2
+  },
+  pressed: {
+    opacity: 0.86
+  }
 });

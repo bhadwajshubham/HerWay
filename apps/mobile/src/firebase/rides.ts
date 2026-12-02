@@ -25,6 +25,7 @@ import {
 } from '@herway/shared';
 import { getFirestoreDb } from './client';
 import { setActiveRideId } from './activeRide';
+import { assertClientRideWritesDisabled } from './rideWritePolicy';
 
 const RIDES = 'rideRequests';
 const CHAT = 'messages';
@@ -92,6 +93,7 @@ export async function createRide(
   actor: RideActor,
   input: CreateRideInput
 ): Promise<string> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   const startPin = generateStartPin();
   const ref = await addDoc(collection(db, RIDES), {
@@ -174,6 +176,7 @@ export async function acceptRide(
   rideId: string,
   captain: Captain
 ): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, RIDES, rideId);
@@ -196,6 +199,7 @@ export async function advanceRide(
   actorUid: string,
   enteredPin?: string
 ): Promise<RideStatus> {
+  assertClientRideWritesDisabled();
   const target = nextRideStatus(from);
   if (!target) throw new Error('Ride cannot advance from its current status');
   if (!canTransitionRideStatus(from, target)) throw new Error('Illegal ride transition');
@@ -223,6 +227,7 @@ export async function advanceRide(
 }
 
 export async function cancelRide(rideId: string, actorUid: string): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, RIDES, rideId);
@@ -247,6 +252,7 @@ export async function sendRideMessage(
   actor: RideActor,
   body: string
 ): Promise<void> {
+  assertClientRideWritesDisabled();
   const db = getFirestoreDb();
   await addDoc(collection(db, RIDES, rideId, CHAT), {
     senderUid: actor.uid,

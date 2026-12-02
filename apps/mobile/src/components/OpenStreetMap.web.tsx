@@ -132,7 +132,7 @@ export function OpenStreetMap({
         {tiles.map((tile) =>
           createElement('img', {
             key: `${zoom}-${tile.x}-${tile.y}-${tile.left}`,
-            src: `https://a.basemaps.cartocdn.com/dark_all/${zoom}/${tile.x}/${tile.y}@2x.png`,
+            src: `https://a.basemaps.cartocdn.com/light_all/${zoom}/${tile.x}/${tile.y}@2x.png`,
             alt: '',
             width: TILE_SIZE,
             height: TILE_SIZE,
@@ -232,7 +232,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: 'rgba(45, 212, 191, 0.28)',
+    backgroundColor: 'rgba(40, 91, 73, 0.22)',
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -249,14 +249,14 @@ const styles = StyleSheet.create({
     right: 8,
     bottom: 8,
     borderRadius: theme.radius.sm,
-    backgroundColor: 'rgba(13, 13, 15, 0.8)',
+    backgroundColor: 'rgba(29, 41, 37, 0.82)',
     borderWidth: 1,
     borderColor: theme.color.border,
     paddingHorizontal: 8,
     paddingVertical: 4
   },
   attributionText: {
-    color: theme.color.muted,
+    color: theme.color.textOnSos,
     fontSize: 10,
     fontFamily: theme.font.semibold
   }

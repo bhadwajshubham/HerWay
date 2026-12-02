@@ -187,13 +187,13 @@ export default function WorkCircleRequestScreen() {
               borderRadius: 8,
               borderWidth: 2,
               borderColor: consent ? theme.color.teal : '#9DAFB9',
-              backgroundColor: consent ? theme.color.teal : theme.color.white,
+              backgroundColor: consent ? theme.color.teal : theme.color.surfaceElevated,
               alignItems: 'center',
               justifyContent: 'center'
             }}
           >
             {consent ? (
-              <Text style={{ color: theme.color.white, fontWeight: '900' }}>✓</Text>
+              <Text style={{ color: theme.color.textOnAccent, fontWeight: '900' }}>✓</Text>
             ) : null}
           </View>
           <View style={{ flex: 1, marginLeft: 12 }}>

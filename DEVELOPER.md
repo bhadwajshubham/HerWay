@@ -2,7 +2,7 @@
 
 ## 1 Purpose + current status
 
-HerWay is a women-focused mobility app. The repository contains Firebase identity/onboarding, a Firestore-backed ride request/accept flow with live status and captain location, ride chat, women-only shared ride pools, a nickname-based community feed, and ride-linked SOS cases. It is a working prototype for a controlled pilot, not a licensed public transport service.
+HerWay is a women-focused mobility app. The repository contains Firebase identity/onboarding and rider/captain UI prototypes. Ride booking, captain acceptance, ride chat, shared pools, live location, and in-app SOS writes are disabled until server-authoritative services and operator approvals exist. It is not a licensed public transport service.
 
 Architecture authority: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). A controlled HITEC City pilot is the intended target. Automated dispatch, payments, operator SOS escalation, and captain verification policy require separate security review, operational readiness, and release approval.
 
@@ -30,7 +30,11 @@ corepack pnpm test
 firebase emulators:start
 ```
 
-Current mode: `APP_MODE=demo`. Live mode is blocked in API configuration and mobile store builds until the real ride and safety services have been implemented and security-reviewed. `RIDER_AGREEMENT_ENABLED` is not sufficient to enable live service.
+Current mode: `APP_MODE=demo`. Client ride/safety mutations fail closed, and Firestore rules deny client writes to ride, captain-profile, pool, live-location, chat, and SOS records. Live mode is blocked in API configuration and mobile builds until server-authoritative services have been implemented and security-reviewed. `RIDER_AGREEMENT_ENABLED` is not sufficient to enable live service.
+
+Set `API_URL` to an HTTP(S) origin (no path) when the mobile app cannot reach the API through its Expo development host. Physical devices need a LAN-reachable API URL; `localhost` on a phone points back to the phone.
+
+Legacy rider/captain modules still contain direct Firestore calls, but mutation helpers now reject them and Firestore rules deny client state changes. The API's demo ride endpoints use a separate in-memory repository and are not an end-to-end booking path.
 
 ## 4 Non-negotiable invariants
 
@@ -54,8 +58,7 @@ Current mode: `APP_MODE=demo`. Live mode is blocked in API configuration and mob
 - UI components need touch targets of at least 48 dp and accessibility labels.
 - Mobile UI uses the navy/teal/orange theme consistently. OpenStreetMap previews require attribution
   and provide a visible fallback on platforms where tiles cannot load.
-- Firestore rules are the authority for client-side ride, pool, chat, community, and SOS writes;
-  audit/idempotency collections remain server-only and deny all client access.
+- Firestore rules deny client-side ride, captain-profile, pool, chat, live-location, and SOS state changes until their server workflows are ready; audit/idempotency collections remain server-only.
 
 ## 6 Module index
 
@@ -76,7 +79,7 @@ Current mode: `APP_MODE=demo`. Live mode is blocked in API configuration and mob
 - `apps/mobile/src/theme.ts`: visual tokens.
 - `apps/mobile/src/components/OfflineBanner.tsx`: stale/offline notice with a11y.
 - `apps/mobile/src/i18n/translations.ts`: en/hi/te scaffold.
-- `apps/mobile/app/index.tsx`: rider premium shell informed by the external Flutter prototype, using approved Expo/TypeScript and HerWay navy/teal/lavender tokens.
+- `apps/mobile/app/index.tsx`: map-first rider shell using warm porcelain, evergreen, and restrained terracotta tokens.
 - `apps/mobile/app/auth.tsx`: premium Firebase phone OTP and Google sign-in UI with brand/trust hierarchy.
 - `apps/mobile/app/onboarding.tsx`: profile, language, consent, and trusted-contact setup through one atomic API request.
 - `apps/mobile/app/schedule-ride.tsx`: authenticated scheduled-ride request form with local-time window validation, address-use consent, pending status, and cancellation. It submits a request; it does not book or dispatch a ride.
@@ -85,14 +88,15 @@ Current mode: `APP_MODE=demo`. Live mode is blocked in API configuration and mob
 - `apps/mobile/src/auth/session.ts`: SecureStore ID-token storage.
 - `apps/mobile/src/notifications/register.ts`: permission and FCM/Expo device registration.
 - `apps/mobile/src/firebase/client.ts`: Firebase web app/auth/Firestore initialization.
-- `apps/mobile/src/firebase/rides.ts`: ride create/accept/advance/cancel, ride-scoped chat, and live subscriptions.
-- `apps/mobile/src/firebase/captains.ts`: verified captain profile creation and lookup.
-- `apps/mobile/src/firebase/liveLocation.ts`: captain location publishing and rider subscription.
-- `apps/mobile/src/firebase/pools.ts`: women-only shared ride pools with transactional join/leave/close.
+- `apps/mobile/src/firebase/rideWritePolicy.ts`: fail-closed guard for direct client ride and safety mutations.
+- `apps/mobile/src/firebase/rides.ts`: legacy direct ride/chat mutation helpers (fail-closed) and participant subscriptions.
+- `apps/mobile/src/firebase/captains.ts`: read-only lookup of operator-approved captain profiles and claims.
+- `apps/mobile/src/firebase/liveLocation.ts`: legacy captain location publishing (disabled) and rider subscription.
+- `apps/mobile/src/firebase/pools.ts`: legacy women-only shared ride pool mutations (disabled).
 - `apps/mobile/src/firebase/community.ts`: nickname-based community posts and upvotes.
-- `apps/mobile/src/firebase/sos.ts`: ride-linked SOS case creation and resolution.
+- `apps/mobile/src/firebase/sos.ts`: legacy ride-linked SOS mutations (disabled).
 - `apps/mobile/src/domain/trip.ts`: pure location interpolation and trip-progress helpers.
-- `apps/mobile/app/captain.tsx`: verified captain screen for accepting and advancing rides.
+- `apps/mobile/app/captain.tsx`: captain UI shell; acceptance and ride advancement are disabled.
 - `apps/mobile/app/ride-chat.tsx`: participants-only ride chat.
 - `apps/mobile/app/ride-share.tsx`: host/join women-only shared rides.
 - `apps/mobile/app/community.tsx`: nickname-based local community feed.
@@ -115,7 +119,7 @@ Approved route intents:
 - Circles: authenticated `POST /api/v1/circles` atomically creates a pending organization request and owner membership; `GET /api/v1/circles` lists that user’s records. It does not verify employees or coordinate rides.
 - Circle discovery: `GET /api/v1/circles/available` returns only approved Circles whose domain exactly matches the caller’s verified Firebase email. `POST /api/v1/circles/:circleId/membership-requests` requires that same verified match; `GET /api/v1/circles/:circleId/membership-status` is domain-scoped; `POST /api/v1/operations/circles/:circleId/memberships/:memberUid/review` requires operator/admin claims. Raw email is not stored and membership remains pending until review. Domain membership is not driver eligibility or a safety score.
 - Scheduled ride request intake: authenticated `POST /api/v1/scheduled-rides/requests` validates requests 30 minutes to 30 days ahead and atomically stores the request with audit/idempotency; `GET /api/v1/scheduled-rides/requests` lists the user's requests; `POST /api/v1/scheduled-rides/requests/:requestId/cancel` cancels an eligible request. Every new request remains `AWAITING_OPERATOR_CONFIRMATION`; this is not a confirmed booking and does not dispatch.
-- Live ride requests, captain acceptance, status transitions, chat, shared pools, and captain location are implemented client-side through Firestore with rules-based authorization (not through the API).
+- Live ride requests, captain acceptance, status transitions, chat, shared pools, captain location, and SOS writes are disabled; legacy client paths fail closed.
 - Payments, automated matching/dispatch, and operator SOS escalation are not implemented; API and store-build configuration reject live mode.
 
 No public generic ride-transition API endpoint exists. Realtime Database is limited to self-owned presence in Phase 1; live ride location uses Firestore, not RTDB or Socket contracts.
@@ -127,9 +131,9 @@ These capabilities are incomplete and must not be represented as available:
 - **Scheduled rides:** rider request form and authenticated request/list/cancel APIs exist. Requests are limited to 30 minutes–30 days, require explicit address-use consent, and stay `AWAITING_OPERATOR_CONFIRMATION`. Operator confirmation, availability/supply reservation, outbox/Cloud Tasks, notifications, captain acceptance, and dispatch do not exist.
 - **Company/campus community:** verified-domain discovery, membership request, and operator-review APIs exist, but Circle setup starts pending and there is no coworker roster, invite management, chat, or shared-trip coordination. Community features still require moderation, consent/revocation, reporting, and audited access.
 - **Community chat:** ride-scoped chat is implemented in Firestore (`rideRequests/{rideId}/messages`) with participant-only access. The nickname-based community feed is implemented in `communityPosts`. Moderation/reporting, retention, access expiry, and incident escalation remain gated; no general direct messaging is implied.
-- **Pooled rides:** women-only shared pools are implemented in Firestore (`ridePools`) with transactional join/leave/close and capacity checks in rules. Independent rider consent/booking state, per-rider pickup/fare/cancellation, and operator ownership remain gated.
-- **Women-to-women matching:** captains self-declare `womenCaptain` in `captainProfiles` and rules enforce the women-only filter; human verification policy is still required. Do not infer identity with AI or from rider preference.
-- **Live rides/SOS/payments:** rider request/accept, status transitions, captain live location, and ride-linked SOS cases are implemented client-side through Firestore. Approved fleet supply, a staffed operator console, tested emergency escalation, and payments remain gated.
+- **Pooled rides:** client mutations to Firestore `ridePools` are disabled. Independent rider consent/booking state, per-rider pickup/fare/cancellation, and operator ownership remain gated.
+- **Women-to-women matching:** client users cannot create or update `captainProfiles`; operator-managed approval claims and a verified profile are required. No captain verification workflow is implemented. Do not infer identity with AI or from rider preference.
+- **Live rides/SOS/payments:** rider request/accept, status transitions, captain live location, and ride-linked SOS client writes are disabled. Approved fleet supply, a staffed operator console, tested emergency escalation, and payments remain gated.
 - **Razorpay/payments:** optional and deferred. It is not required for the initial Firebase account, profile, consent, Circle, map, or scheduled-request pilot. Production payment/refund/reconciliation, webhook security, reconciliation, support, and launch approval must be added later if paid rides are approved.
 
 ## 8 Data model summary
@@ -190,12 +194,12 @@ The web shell and the public demo API can be healthy while sign-in, account writ
 - Production configuration requires Vercel Workload Identity Federation variables and a matching Google/Firebase project. Private Firebase Admin keys must not be used in production.
 - Firebase Authentication providers are not verified as enabled in this workspace. Phone OTP and Google sign-in may appear configured in UI but fail until provider activation, authorized domains, OAuth credentials, and Android SHA fingerprints are complete.
 - Native Android authentication is not implemented. `firebaseClient.ts` is browser-based and depends on `window`, `document`, and reCAPTCHA APIs. Native phone/Google sign-in still requires a React Native Firebase/auth implementation or a separately verified provider flow.
-- The public deployment is demo-only. `APP_MODE=demo` keeps live ride/SOS/payment routes blocked.
+- The public deployment is demo-only. `APP_MODE=demo` blocks client ride/safety mutations and live ride/SOS/payment routes.
 - The Vercel API can return public config and liveness while Firebase Admin readiness is unavailable. A `200` HTML response at `/health/ready` is not evidence of Firebase readiness.
 - OpenStreetMap/Nominatim may fail due to network, rate limits, browser CSP, blocked third-party requests, or tile policy. The app must keep working with a clear offline/map-unavailable state.
 - Cloudinary credentials are absent, so profile photo upload remains unavailable.
 - FCM/Expo credentials and Android package registration are not verified.
-- Captain live location is implemented through Firestore (`rideRequests/{rideId}/liveLocation/current`) and requires browser geolocation permission. Automated matching, dispatch, operator console, Razorpay, and operator SOS escalation remain intentionally absent.
+- Captain live-location UI remains, but Firestore writes are disabled. Automated matching, dispatch, operator console, Razorpay, and operator SOS escalation remain intentionally absent.
 
 Minimum recoverable pilot setup:
 

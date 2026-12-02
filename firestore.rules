@@ -3,7 +3,9 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
-    function hasRole(role) { return signedIn() && role in request.auth.token.roles; }
+    function hasRole(role) {
+      return signedIn() && ('roles' in request.auth.token) && role in request.auth.token.roles;
+    }
 
     function rideData(id) {
       return get(/databases/$(database)/documents/rideRequests/$(id)).data;
@@ -52,7 +54,11 @@ service cloud.firestore {
         && request.resource.data.womenCaptain == true
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() >= 2
-        && request.resource.data.displayName.size() <= 80;
+        && request.resource.data.displayName.size() <= 80
+        && request.resource.data.vehicle is string
+        && request.resource.data.vehicle.size() >= 2
+        && request.resource.data.plate is string
+        && request.resource.data.plate.size() >= 3;
       allow delete: if false;
     }
 
@@ -62,7 +68,13 @@ service cloud.firestore {
     }
 
     match /rideRequests/{rideId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && (
+        resource.data.riderUid == request.auth.uid
+        || resource.data.status == 'SEARCHING'
+        || (resource.data.captain != null && resource.data.captain.uid == request.auth.uid)
+        || hasRole('operator')
+        || hasRole('admin')
+      );
       allow create: if signedIn()
         && request.resource.data.riderUid == request.auth.uid
         && request.resource.data.womenOnly == true
@@ -72,20 +84,27 @@ service cloud.firestore {
         && request.resource.data.pickup.size() >= 3
         && request.resource.data.dropoff is string
         && request.resource.data.dropoff.size() >= 3;
-      allow update: if signedIn() && (
-        isRideParticipant(rideId) || isVerifiedCaptain()
-      ) && request.resource.data.womenOnly == true
+      allow update: if signedIn()
+        && request.resource.data.womenOnly == true
         && request.resource.data.riderUid == resource.data.riderUid
         && request.resource.data.status in ['DRIVER_ACCEPTED', 'ARRIVED', 'IN_TRANSIT', 'COMPLETED', 'CANCELLED']
         && (
-          request.resource.data.status == 'CANCELLED'
-          || (resource.data.status == 'SEARCHING' && request.resource.data.status == 'DRIVER_ACCEPTED'
+          (request.resource.data.status == 'CANCELLED' && (
+            resource.data.riderUid == request.auth.uid
+            || (resource.data.captain != null && resource.data.captain.uid == request.auth.uid)
+          ))
+          || (resource.data.status == 'SEARCHING'
+              && request.resource.data.status == 'DRIVER_ACCEPTED'
               && request.resource.data.captain != null
               && request.resource.data.captain.uid == request.auth.uid
               && isVerifiedCaptain())
-          || (resource.data.status == 'DRIVER_ACCEPTED' && request.resource.data.status == 'ARRIVED')
-          || (resource.data.status == 'ARRIVED' && request.resource.data.status == 'IN_TRANSIT')
-          || (resource.data.status == 'IN_TRANSIT' && request.resource.data.status == 'COMPLETED')
+          || (resource.data.captain != null
+              && resource.data.captain.uid == request.auth.uid
+              && (
+                (resource.data.status == 'DRIVER_ACCEPTED' && request.resource.data.status == 'ARRIVED')
+                || (resource.data.status == 'ARRIVED' && request.resource.data.status == 'IN_TRANSIT')
+                || (resource.data.status == 'IN_TRANSIT' && request.resource.data.status == 'COMPLETED')
+              ))
         );
       allow delete: if false;
 
@@ -133,6 +152,10 @@ service cloud.firestore {
             && request.resource.data.members.size() == resource.data.members.size() + 1
             && request.resource.data.members.hasAll(resource.data.members)
             && request.resource.data.members.size() <= request.resource.data.seatsTotal)
+          || (request.resource.data.status == 'OPEN'
+            && request.resource.data.members.size() == resource.data.members.size() - 1
+            && resource.data.members.hasAll(request.resource.data.members))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dailyStatus', 'updatedAt']))
         );
       allow delete: if false;
     }
@@ -156,7 +179,9 @@ service cloud.firestore {
 
     match /sosCases/{caseId} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid || hasRole('operator') || hasRole('admin'));
-      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'ACTIVE';
       allow update: if isSelf(resource.data.userId)
         && resource.data.status == 'ACTIVE'
         && request.resource.data.status == 'RESOLVED'

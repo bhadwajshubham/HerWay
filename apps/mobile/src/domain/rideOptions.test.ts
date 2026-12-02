@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sortRideOptions } from './rideOptions';
+import { parseRidePoint, sortRideOptions } from './rideOptions';
 
 const options = [
   { id: 'calm', title: 'Calm', detail: '4 min', price: 180, eta: 4 },
@@ -14,6 +14,18 @@ describe('sortRideOptions', () => {
       'comfort',
       'quick'
     ]);
+  });
+
+  describe('parseRidePoint', () => {
+    it('accepts valid coordinates from route parameters', () => {
+      expect(parseRidePoint('17.4435', '78.3772')).toEqual({ lat: 17.4435, lng: 78.3772 });
+    });
+
+    it('rejects missing, non-numeric, and out-of-range coordinates', () => {
+      expect(parseRidePoint('', '78.3772')).toBeNull();
+      expect(parseRidePoint('not-a-latitude', '78.3772')).toBeNull();
+      expect(parseRidePoint('91', '78.3772')).toBeNull();
+    });
   });
 
   it('sorts by price', () => {

@@ -1,15 +1,34 @@
 import { usePathname, useRouter } from 'expo-router';
-import { Home, MapPin, MessagesSquare, Siren, UserRound } from 'lucide-react-native';
+import { CarFront, Clock3, Share2, ShieldCheck } from 'lucide-react-native';
 import { StyleSheet, Text, View } from 'react-native';
 import { theme } from '../theme';
 import { SpringPressable } from './SpringPressable';
 
 const navigationItems = [
-  { label: 'Home', route: '/', Icon: Home },
-  { label: 'Trip', route: '/trip-live', Icon: MapPin },
-  { label: 'Circle', route: '/community', Icon: MessagesSquare },
-  { label: 'Safety', route: '/safety', Icon: Siren },
-  { label: 'Profile', route: '/profile', Icon: UserRound }
+  {
+    label: 'Ride',
+    route: '/' as const,
+    matches: ['/'],
+    Icon: CarFront
+  },
+  {
+    label: 'Pools',
+    route: '/ride-share' as const,
+    matches: ['/ride-share', '/work-circle'],
+    Icon: Share2
+  },
+  {
+    label: 'Activity',
+    route: '/activity' as const,
+    matches: ['/activity'],
+    Icon: Clock3
+  },
+  {
+    label: 'Safety',
+    route: '/safety' as const,
+    matches: ['/safety'],
+    Icon: ShieldCheck
+  }
 ] as const;
 
 export function StickyBottomNavigation() {
@@ -19,45 +38,54 @@ export function StickyBottomNavigation() {
   return (
     <View
       pointerEvents="box-none"
-      style={styles.bar}
+      style={styles.wrapper}
       accessibilityRole="toolbar"
       accessibilityLabel="Primary navigation"
     >
-      {navigationItems.map((item) => {
-        const active = pathname === item.route;
-        const Icon = item.Icon;
-        return (
-          <SpringPressable
-            key={item.label}
-            onPress={() => {
-              if (active) return;
-              if (item.route === '/') router.replace('/');
-              else router.push(item.route);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={item.label}
-            accessibilityState={{ selected: active }}
-            style={[styles.item, active && styles.itemActive]}
-          >
-            <Icon size={20} color={active ? theme.color.teal : theme.color.muted} />
-            <Text style={[styles.label, active && styles.labelActive]}>{item.label}</Text>
-          </SpringPressable>
-        );
-      })}
+      <View style={styles.pill}>
+        {navigationItems.map((item) => {
+          const active = (item.matches as readonly string[]).includes(pathname);
+          const Icon = item.Icon;
+          return (
+            <SpringPressable
+              key={item.label}
+              onPress={() => {
+                if (active && pathname === item.route) return;
+                if (item.route === '/') router.replace('/');
+                else router.push(item.route);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              accessibilityState={{ selected: active }}
+              style={styles.item}
+            >
+              <Icon
+                size={20}
+                strokeWidth={active ? 2.3 : 1.8}
+                color={active ? theme.color.primary : theme.color.muted}
+              />
+              <Text style={[styles.label, active && styles.labelActive]}>{item.label}</Text>
+            </SpringPressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: {
+  wrapper: {
     position: 'absolute',
-    left: 16,
-    right: 16,
-    maxWidth: 720,
-    alignSelf: 'center',
+    left: 14,
+    right: 14,
     bottom: 14,
-    height: 74,
-    borderRadius: theme.radius.xxl,
+    alignItems: 'center'
+  },
+  pill: {
+    width: '100%',
+    maxWidth: 402,
+    height: 62,
+    borderRadius: theme.radius.pill,
     backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
     borderColor: theme.color.border,
@@ -66,32 +94,28 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     paddingHorizontal: 8,
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.35,
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.12,
     shadowRadius: 18,
-    elevation: 12
+    elevation: 8
   },
   item: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    width: 64,
-    height: 56,
-    borderRadius: theme.radius.lg,
-    backgroundColor: 'transparent'
-  },
-  itemActive: {
-    backgroundColor: theme.color.tealSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.3)'
+    height: 52,
+    position: 'relative'
   },
   label: {
     color: theme.color.muted,
-    fontSize: 11,
+    fontSize: 12,
+    lineHeight: 16,
     fontFamily: theme.font.semibold,
+    letterSpacing: 0.1,
     marginTop: 4
   },
   labelActive: {
-    color: theme.color.teal,
+    color: theme.color.primary,
     fontFamily: theme.font.bold
   }
 });

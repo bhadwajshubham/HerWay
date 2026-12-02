@@ -6,7 +6,7 @@ import type { MapPoint, OpenStreetMapProps } from './OpenStreetMap';
 
 export type { MapPoint, OpenStreetMapProps };
 
-const CARTO_DARK_TILES = 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png';
+const CARTO_LIGHT_TILES = 'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png';
 
 export function OpenStreetMap({
   latitude = 17.4435,
@@ -92,7 +92,7 @@ export function OpenStreetMap({
           longitudeDelta: 0.015
         }}
       >
-        <UrlTile urlTemplate={CARTO_DARK_TILES} maximumZ={19} flipY={false} zIndex={1} />
+        <UrlTile urlTemplate={CARTO_LIGHT_TILES} maximumZ={19} flipY={false} zIndex={1} />
 
         {routeLine.length >= 2 ? (
           <Polyline
@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: 'rgba(45, 212, 191, 0.28)',
+    backgroundColor: 'rgba(40, 91, 73, 0.22)',
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -203,14 +203,14 @@ const styles = StyleSheet.create({
     right: 8,
     bottom: 8,
     borderRadius: theme.radius.sm,
-    backgroundColor: 'rgba(13, 13, 15, 0.78)',
+    backgroundColor: 'rgba(29, 41, 37, 0.82)',
     borderWidth: 1,
     borderColor: theme.color.border,
     paddingHorizontal: 8,
     paddingVertical: 4
   },
   attributionText: {
-    color: theme.color.muted,
+    color: theme.color.textOnSos,
     fontSize: 10,
     fontFamily: theme.font.semibold
   }
