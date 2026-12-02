@@ -139,16 +139,14 @@ export function firebaseAuthErrorDetail(error: unknown): string {
 
   switch (code) {
     case 'auth/unauthorized-domain':
-      return `Domain "${host}" is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
     case 'auth/billing-not-enabled':
-      return 'Phone SMS requires Firebase Blaze billing or a test phone number in Firebase Console -> Authentication -> Sign-in method -> Phone.';
     case 'auth/operation-not-allowed':
-      return 'Enable this sign-in provider in Firebase Console -> Authentication -> Sign-in method.';
     case 'auth/captcha-check-failed':
     case 'auth/invalid-app-credential':
-      return `reCAPTCHA check failed on "${host}". Add this domain to Firebase Authorized domains and retry.`;
+      console.error('[HerWay Auth Config]', code, host);
+      return 'Sign-in is temporarily unavailable. Please try again shortly.';
     case 'auth/too-many-requests':
-      return 'Too many attempts. Wait a minute or use a Firebase test phone number.';
+      return 'Too many attempts. Please wait a minute and try again.';
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Switch to Sign in.';
     case 'auth/weak-password':
@@ -165,10 +163,9 @@ export function firebaseAuthErrorDetail(error: unknown): string {
       return 'Enter a valid 10-digit Indian mobile number (or full +country code).';
     case 'auth/invalid-verification-code':
       return 'That 6-digit OTP is incorrect. Check the code and try again.';
-    default: {
-      const base = firebaseAuthFailureMessage(classifyFirebaseAuthError(error));
-      return code ? `${base} (${code})` : base;
-    }
+    default:
+      console.error('[HerWay Auth]', code, error);
+      return firebaseAuthFailureMessage(classifyFirebaseAuthError(error));
   }
 }
 
