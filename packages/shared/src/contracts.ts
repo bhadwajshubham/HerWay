@@ -291,3 +291,23 @@ export const ConciergeResponseSchema = z.object({
   safetyEscalationNotice: z.string().trim().max(240).optional()
 });
 export type ConciergeResponse = z.infer<typeof ConciergeResponseSchema>;
+
+export const ConciergeLiveTokenRequestSchema = z
+  .object({
+    preferredLanguage: ConciergeLanguageSchema.optional(),
+    voiceName: ConciergeVoiceNameSchema.optional(),
+    pickupHint: z.string().trim().min(1).max(160).optional(),
+    modeHint: z.enum(['solo', 'pool', 'reserve']).optional()
+  })
+  .strict();
+export type ConciergeLiveTokenRequest = z.infer<typeof ConciergeLiveTokenRequestSchema>;
+
+export const ConciergeLiveTokenResponseSchema = z.object({
+  token: z.string().min(1),
+  wsUrl: z.string().url(),
+  apiVersion: z.enum(['v1alpha', 'v1beta']),
+  model: z.string().min(1).max(80),
+  voiceName: ConciergeVoiceNameSchema,
+  expiresAt: z.string().min(1)
+});
+export type ConciergeLiveTokenResponse = z.infer<typeof ConciergeLiveTokenResponseSchema>;

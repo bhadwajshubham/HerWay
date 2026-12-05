@@ -123,4 +123,15 @@ describe('concierge AI routes', () => {
     });
     expect(throttled.statusCode).toBe(429);
   });
+
+  it('validates live ephemeral token request payloads cleanly', async () => {
+    const app = buildApp();
+    const invalid = await app.inject({
+      method: 'POST',
+      url: '/api/v1/concierge/live-token',
+      payload: { voiceName: 'InvalidVoice', extraField: true }
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json()).toMatchObject({ error: { code: 'INVALID_LIVE_TOKEN_REQUEST' } });
+  });
 });

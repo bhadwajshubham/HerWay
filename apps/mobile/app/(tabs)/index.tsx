@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import {
   ArrowUpRight,
+  AudioLines,
   Briefcase,
   CarFront,
   Check,
@@ -22,7 +23,6 @@ import {
   KeyRound,
   Lightbulb,
   MapPin,
-  Mic,
   PhoneCall,
   Search,
   ShieldCheck,
@@ -490,7 +490,7 @@ export default function HomeScreen() {
                   })
                 }
                 accessibilityRole="button"
-                accessibilityLabel="Talk to Saathi Gemini AI voice assistant"
+                accessibilityLabel="Talk to Mila 1-to-1 Gemini Live buddy"
                 style={[
                   styles.saathiOrbBtn,
                   {
@@ -499,7 +499,7 @@ export default function HomeScreen() {
                 ]}
               >
                 <Pulse>
-                  <Mic size={16} color={theme.color.ctaText} />
+                  <AudioLines size={17} color={theme.color.ctaText} />
                 </Pulse>
               </SpringPressable>
             </View>

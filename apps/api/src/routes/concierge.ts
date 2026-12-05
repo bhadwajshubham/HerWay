@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  ConciergeLiveTokenRequestSchema,
+  ConciergeLiveTokenResponseSchema,
   ConciergeRequestSchema,
   ConciergeResponseSchema,
   type ConciergeBookingDraft,
@@ -551,7 +553,7 @@ async function queryGeminiConcierge(
   const timer = setTimeout(() => controller.abort(), 8000);
 
   const systemPrompt = [
-    'You are HerWay Saathi, a warm, caring, supportive female friend and travel companion for women commuters in Hyderabad, India.',
+    'You are Mila, a warm, caring, supportive female buddy and travel companion for women commuters using HerWay in Hyderabad, India.',
     'Voice & chat style: speak naturally like a close trusted friend staying on the line to keep her safe and comfortable—warm, reassuring, crisp conversational sentences written for the ear, zero robotic bullet lists or stiff boilerplate.',
     'Supported languages: English (en), Hindi/Hinglish (hi), Punjabi (pa), Haryanvi (hr), Telugu (te). Reply naturally in whichever language the rider speaks.',
     'Maintain multi-turn memory: if the user refines an earlier turn (e.g. "make it comfort" or "switch to peer lift" or "turn on AC"), preserve their prior destination & preferences.',
@@ -759,6 +761,122 @@ async function queryGeminiConcierge(
   }
 }
 
+async function mintLiveEphemeralToken(params: {
+  apiKey: string;
+  liveModel: string;
+  voiceName: ConciergeVoiceName;
+  pickupHint?: string;
+  modeHint?: 'solo' | 'pool' | 'reserve';
+}): Promise<
+  | {
+      ok: true;
+      token: string;
+      wsUrl: string;
+      apiVersion: 'v1alpha' | 'v1beta';
+      expiresAt: string;
+    }
+  | { ok: false; detail: string }
+> {
+  const now = Date.now();
+  const expireTime = new Date(now + 20 * 60 * 1000).toISOString();
+  const newSessionExpireTime = new Date(now + 90 * 1000).toISOString();
+  const pickupContext = params.pickupHint ?? 'Mindspace Gate 4, HITEC City';
+
+  const setupConfig = {
+    model: `models/${params.liveModel}`,
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName: params.voiceName }
+        }
+      }
+    },
+    inputAudioTranscription: {},
+    outputAudioTranscription: {},
+    systemInstruction: {
+      parts: [
+        {
+          text: [
+            `You are Mila, a warm, protective female best friend and ride buddy on HerWay in Hyderabad (rider pickup hint: ${pickupContext}, mode: ${params.modeHint ?? 'solo'}).`,
+            'Speak concisely in natural everyday voice—respond directly in English, Hindi/Hinglish, Punjabi, Haryanvi, or Telugu depending on how she speaks.',
+            'When she tells you a destination or ride preference, immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.',
+            'SAFETY RULES: NEVER claim to dispatch a real driver, execute payment, or trigger SOS automatically. If she sounds unsafe or asks for emergency help, warmly reassure her and instruct her to tap the manual Safety Shield button on her screen.'
+          ].join(' ')
+        }
+      ]
+    },
+    tools: [
+      {
+        functionDeclarations: [
+          {
+            name: 'prepareRideDraft',
+            description: 'Prepares a HerWay ride, carpool, or reserve draft card inside the app.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                pickupLabel: { type: 'STRING' },
+                destinationLabel: { type: 'STRING' },
+                rideOption: { type: 'STRING', enum: ['peer', 'calm', 'comfort', 'pool'] },
+                intent: { type: 'STRING', enum: ['book_ride', 'open_pool', 'schedule_ride'] },
+                safeStepWait: { type: 'BOOLEAN' },
+                privacyDrop: { type: 'BOOLEAN' },
+                vibePreset: { type: 'STRING', enum: ['quiet', 'cool', 'calm'] }
+              },
+              required: ['destinationLabel']
+            }
+          }
+        ]
+      }
+    ]
+  };
+
+  let lastDetail = 'Ephemeral token provisioning unavailable';
+  for (const apiVersion of ['v1alpha', 'v1beta'] as const) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/${apiVersion}/auth_tokens`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': params.apiKey
+          },
+          body: JSON.stringify({
+            uses: 1,
+            expireTime,
+            newSessionExpireTime,
+            bidiGenerateContentSetup: setupConfig
+          }),
+          signal: AbortSignal.timeout(7000)
+        }
+      );
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        lastDetail = `${apiVersion} HTTP ${res.status}: ${errText.slice(0, 180)}`;
+        continue;
+      }
+
+      const data = (await res.json()) as { name?: unknown };
+      if (typeof data.name === 'string' && data.name.length > 0) {
+        return {
+          ok: true,
+          token: data.name,
+          wsUrl: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.${apiVersion}.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(
+            data.name
+          )}`,
+          apiVersion,
+          expiresAt: expireTime
+        };
+      }
+    } catch (err) {
+      lastDetail = err instanceof Error ? err.message : 'Token request failed';
+    }
+  }
+  return { ok: false, detail: lastDetail };
+}
+
 export function registerConciergeRoutes(app: FastifyInstance): void {
   app.get('/api/v1/concierge/status', async () => {
     return {
@@ -770,6 +888,64 @@ export function registerConciergeRoutes(app: FastifyInstance): void {
       supportedLanguages: ['en', 'hi', 'pa', 'hr', 'te']
     };
   });
+
+  app.post(
+    '/api/v1/concierge/live-token',
+    {
+      config: {
+        rateLimit: {
+          max: 10,
+          timeWindow: '1 minute'
+        }
+      }
+    },
+    async (request, reply) => {
+      const parsed = ConciergeLiveTokenRequestSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: {
+            code: 'INVALID_LIVE_TOKEN_REQUEST',
+            message: parsed.error.issues[0]?.message ?? 'Invalid live session request'
+          }
+        });
+      }
+      if (!config.GEMINI_API_KEY) {
+        return reply.status(503).send({
+          error: {
+            code: 'GEMINI_UNAVAILABLE',
+            message: 'Live voice session requires server GEMINI_API_KEY configuration.'
+          }
+        });
+      }
+
+      const voiceName: ConciergeVoiceName = parsed.data.voiceName ?? 'Zephyr';
+      const minted = await mintLiveEphemeralToken({
+        apiKey: config.GEMINI_API_KEY,
+        liveModel: config.GEMINI_LIVE_MODEL,
+        voiceName,
+        pickupHint: parsed.data.pickupHint,
+        modeHint: parsed.data.modeHint
+      });
+      if (!minted.ok) {
+        request.log.warn({ detail: minted.detail }, 'Gemini ephemeral token creation failed');
+        return reply.status(502).send({
+          error: {
+            code: 'LIVE_TOKEN_FAILED',
+            message: 'Unable to open live voice session right now. Falling back to voice turns.'
+          }
+        });
+      }
+
+      return ConciergeLiveTokenResponseSchema.parse({
+        token: minted.token,
+        wsUrl: minted.wsUrl,
+        apiVersion: minted.apiVersion,
+        model: config.GEMINI_LIVE_MODEL,
+        voiceName,
+        expiresAt: minted.expiresAt
+      });
+    }
+  );
 
   app.post(
     '/api/v1/concierge/message',

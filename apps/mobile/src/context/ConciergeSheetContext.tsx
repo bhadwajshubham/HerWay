@@ -21,8 +21,8 @@ import {
 import { useRouter } from 'expo-router';
 import {
   ArrowRight,
-  Mic,
-  MicOff,
+  AudioLines,
+  PhoneOff,
   Send,
   ShieldAlert,
   Sparkles,
@@ -31,6 +31,7 @@ import {
   X
 } from 'lucide-react-native';
 import {
+  ConciergeLiveTokenResponseSchema,
   ConciergeResponseSchema,
   type ConciergeBookingDraft,
   type ConciergeLanguage,
@@ -43,6 +44,10 @@ import { AppleBottomSheet } from '../components/AppleBottomSheet';
 import { BreathingDot, Pulse } from '../components/motion';
 import { SpringPressable } from '../components/SpringPressable';
 import { getApiUrl } from '../config/apiUrl';
+import {
+  startGeminiLiveSession,
+  type GeminiLiveController
+} from '../lib/geminiLiveSession';
 import { hapticLight, hapticSelection, hapticSuccess } from '../lib/haptics';
 
 export interface ConciergeOpenOptions {
@@ -62,7 +67,7 @@ const ConciergeSheetContext = createContext<ConciergeSheetContextValue>({
 
 interface ChatTurn {
   id: string;
-  role: 'user' | 'saathi';
+  role: 'user' | 'mila';
   text: string;
   displayText?: string;
   audioBase64Wav?: string;
@@ -246,6 +251,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [liveCallState, setLiveCallState] = useState<'idle' | 'connecting' | 'connected'>('idle');
   const [voiceSpeak, setVoiceSpeak] = useState(true);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [liveAudioActive, setLiveAudioActive] = useState(false);
@@ -253,14 +259,15 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       id: 'welcome',
-      role: 'saathi',
-      text: "Hey — I'm Saathi, right here with you. Tell me where you're heading or talk to me anytime on your ride.",
+      role: 'mila',
+      text: "Hey — I'm Mila, your ride buddy. Tap the wave orb for a real-time 1-to-1 voice call, or type anytime.",
       displayText:
-        "Hey — I'm Saathi, right here with you. Tell me where you're heading or talk to me anytime on your ride."
+        "Hey — I'm Mila, your ride buddy. Tap the wave orb for a real-time 1-to-1 voice call, or type anytime."
     }
   ]);
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const liveControllerRef = useRef<GeminiLiveController | null>(null);
   const scrollRef = useRef<ScrollView | null>(null);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -303,6 +310,9 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
 
   const closeConcierge = useCallback(() => {
     stopStreamReveal();
+    liveControllerRef.current?.close();
+    liveControllerRef.current = null;
+    setLiveCallState('idle');
     recognitionRef.current?.stop();
     setListening(false);
     setSpeaking(false);
@@ -344,6 +354,21 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       setInputText('');
       setStatusNote('');
       hapticSelection();
+
+      if (liveCallState === 'connected' && liveControllerRef.current) {
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `u-${Date.now().toString(36)}`,
+            role: 'user',
+            text: trimmed,
+            displayText: trimmed
+          }
+        ]);
+        liveControllerRef.current.sendTextTurn(trimmed);
+        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
+        return;
+      }
 
       const recentHistory = turns
         .filter((t) => t.id !== 'welcome')
@@ -395,7 +420,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
           ...prev,
           {
             id: turnId,
-            role: 'saathi',
+            role: 'mila',
             text: parsed.replyText,
             displayText: parsed.replyText.split(/\s+/).slice(0, 2).join(' '),
             audioBase64Wav: parsed.audioBase64Wav,
@@ -413,27 +438,166 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         setStatusNote(
           err instanceof Error
-            ? `Could not reach Saathi API (${err.message}). Verify local API on port 3000.`
-            : 'Could not reach Saathi API.'
+            ? `Could not reach Mila API (${err.message}). Verify local API on port 3000.`
+            : 'Could not reach Mila API.'
         );
       } finally {
         setSending(false);
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 90);
       }
     },
-    [language, modeHint, pickupHint, sending, stopStreamReveal, streamRevealTurn, turns, voiceName, voiceSpeak]
+    [
+      language,
+      liveCallState,
+      modeHint,
+      pickupHint,
+      sending,
+      stopStreamReveal,
+      streamRevealTurn,
+      turns,
+      voiceName,
+      voiceSpeak
+    ]
   );
 
-  const toggleVoiceCapture = useCallback(() => {
+  const toggleVoiceCapture = useCallback(async () => {
+    if (liveControllerRef.current || liveCallState !== 'idle') {
+      liveControllerRef.current?.close();
+      liveControllerRef.current = null;
+      setLiveCallState('idle');
+      setSpeaking(false);
+      hapticLight();
+      return;
+    }
+
     if (listening) {
       recognitionRef.current?.stop();
       setListening(false);
       return;
     }
 
+    stopAllSpokenAudio();
+    setStatusNote('');
+
+    if (
+      Platform.OS === 'web' &&
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia)
+    ) {
+      try {
+        setLiveCallState('connecting');
+        hapticSelection();
+        const tokenRes = await fetch(`${getApiUrl()}/api/v1/concierge/live-token`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            preferredLanguage: language,
+            voiceName,
+            pickupHint,
+            modeHint
+          })
+        });
+        if (tokenRes.ok) {
+          const tokenPayload: unknown = await tokenRes.json();
+          const parsedToken = ConciergeLiveTokenResponseSchema.parse(tokenPayload);
+          const controller = await startGeminiLiveSession(
+            { wsUrl: parsedToken.wsUrl, model: parsedToken.model },
+            {
+              pickupHint,
+              onReady: () => {
+                setLiveCallState('connected');
+                setLiveAudioActive(true);
+                setGeminiConfigured(true);
+                hapticSuccess();
+              },
+              onSpeakingChange: setSpeaking,
+              onUserTranscript: (text) => {
+                setTurns((prev) => {
+                  const last = prev[prev.length - 1];
+                  if (last && last.id.startsWith('live-u-') && last.role === 'user') {
+                    return prev.map((t, idx) =>
+                      idx === prev.length - 1
+                        ? { ...t, text: `${t.text} ${text}`.trim(), displayText: `${t.text} ${text}`.trim() }
+                        : t
+                    );
+                  }
+                  return [
+                    ...prev,
+                    { id: `live-u-${Date.now().toString(36)}`, role: 'user', text, displayText: text }
+                  ];
+                });
+                setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
+              },
+              onModelTranscript: (text) => {
+                setTurns((prev) => {
+                  const last = prev[prev.length - 1];
+                  if (last && last.id.startsWith('live-m-') && last.role === 'mila') {
+                    const combined = `${last.text} ${text}`.trim();
+                    return prev.map((t, idx) =>
+                      idx === prev.length - 1
+                        ? { ...t, text: combined, displayText: combined }
+                        : t
+                    );
+                  }
+                  return [
+                    ...prev,
+                    { id: `live-m-${Date.now().toString(36)}`, role: 'mila', text, displayText: text }
+                  ];
+                });
+                setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
+              },
+              onBookingDraft: (draft, intent) => {
+                hapticSuccess();
+                setTurns((prev) => [
+                  ...prev,
+                  {
+                    id: `live-draft-${Date.now().toString(36)}`,
+                    role: 'mila',
+                    text: `Prepared ${draft.destinationLabel} card for you below.`,
+                    displayText: `Prepared ${draft.destinationLabel} card for you below.`,
+                    response: {
+                      provider: 'gemini',
+                      model: parsedToken.model,
+                      liveAudioModel: parsedToken.model,
+                      voiceName: parsedToken.voiceName,
+                      detectedLanguage: language,
+                      replyText: `Prepared ${draft.destinationLabel} card for you below.`,
+                      speechLocale: 'en-IN',
+                      intent,
+                      bookingDraft: draft
+                    }
+                  }
+                ]);
+                setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
+              },
+              onError: (msg) => {
+                setStatusNote(msg);
+                setLiveCallState('idle');
+                liveControllerRef.current = null;
+              },
+              onClose: () => {
+                setLiveCallState('idle');
+                setSpeaking(false);
+                liveControllerRef.current = null;
+              }
+            }
+          );
+          liveControllerRef.current = controller;
+          return;
+        }
+      } catch (err) {
+        setLiveCallState('idle');
+        liveControllerRef.current = null;
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          setStatusNote('Microphone permission denied — allow mic access or type below.');
+          return;
+        }
+      }
+    }
+
     const recognition = createWebSpeechRecognition();
     if (!recognition) {
-      setStatusNote('Microphone capture unavailable in this browser — type or tap any prompt below.');
+      setStatusNote('Live voice capture unavailable in this browser — type or tap any prompt below.');
       return;
     }
 
@@ -465,7 +629,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       setListening(false);
       setStatusNote('Unable to start voice capture on this browser.');
     }
-  }, [language, listening, sendMessage]);
+  }, [language, listening, liveCallState, modeHint, pickupHint, sendMessage, voiceName]);
 
   const handleConfirmDraft = useCallback(
     (response: ConciergeResponse, draft: ConciergeBookingDraft) => {
@@ -513,21 +677,28 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
 
   const latestTurn = turns[turns.length - 1];
   const activeSuggestions =
-    latestTurn?.role === 'saathi' && latestTurn.response?.suggestions?.length
+    latestTurn?.role === 'mila' && latestTurn.response?.suggestions?.length
       ? latestTurn.response.suggestions
       : [selectedChip.sample];
 
-  const liveActivityLabel = listening
-    ? 'Listening...'
-    : sending
-      ? 'Thinking...'
-      : speaking
-        ? `${voiceName} Speaking...`
-        : liveAudioActive
-          ? `Gemini 3.8 Live · ${voiceName}`
-          : geminiConfigured
-            ? `Gemini Live Ready · ${voiceName}`
-            : 'Multilingual AI';
+  const liveActivityLabel =
+    liveCallState === 'connecting'
+      ? 'Connecting Live...'
+      : liveCallState === 'connected'
+        ? speaking
+          ? `Mila Speaking · ${voiceName}`
+          : `1-to-1 Live · ${voiceName}`
+        : listening
+          ? 'Listening...'
+          : sending
+            ? 'Thinking...'
+            : speaking
+              ? `${voiceName} Speaking...`
+              : liveAudioActive
+                ? `Gemini 3.8 Live · ${voiceName}`
+                : geminiConfigured
+                  ? `Live Ready · ${voiceName}`
+                  : 'Multilingual AI';
 
   const contextValue = useMemo<ConciergeSheetContextValue>(
     () => ({ openConcierge, closeConcierge }),
@@ -567,7 +738,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                 <Text
                   style={[styles.title, { color: theme.color.ink, fontFamily: theme.font.bold }]}
                 >
-                  Saathi AI
+                  Mila · Buddy
                 </Text>
                 <View
                   style={[
@@ -636,7 +807,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
               <SpringPressable
                 onPress={closeConcierge}
                 accessibilityRole="button"
-                accessibilityLabel="Close Saathi concierge"
+                accessibilityLabel="Close Mila buddy sheet"
                 style={[
                   styles.iconCircle,
                   { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
@@ -929,21 +1100,35 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
           {/* Voice + Input Bar */}
           <View style={styles.inputRow}>
             <SpringPressable
-              onPress={toggleVoiceCapture}
+              onPress={() => void toggleVoiceCapture()}
               accessibilityRole="button"
-              accessibilityLabel={listening ? 'Stop voice capture' : 'Speak in your language'}
+              accessibilityLabel={
+                liveCallState !== 'idle'
+                  ? 'End live 1-to-1 voice call with Mila'
+                  : 'Start live 1-to-1 Gemini Live voice call with Mila'
+              }
               style={[
                 styles.micBtn,
                 {
-                  backgroundColor: listening ? theme.color.sos : theme.color.primarySoft,
-                  borderColor: listening ? theme.color.sos : theme.color.primaryBorder
+                  backgroundColor:
+                    liveCallState === 'connected'
+                      ? theme.color.safe
+                      : liveCallState === 'connecting' || listening
+                        ? theme.color.sos
+                        : theme.color.ctaBg,
+                  borderColor:
+                    liveCallState === 'connected'
+                      ? theme.color.safe
+                      : liveCallState === 'connecting' || listening
+                        ? theme.color.sos
+                        : theme.color.ctaBg
                 }
               ]}
             >
-              {listening ? (
-                <MicOff size={18} color="#FFFFFF" />
+              {liveCallState !== 'idle' ? (
+                <PhoneOff size={17} color="#FFFFFF" />
               ) : (
-                <Mic size={18} color={theme.color.indigo} />
+                <AudioLines size={19} color={theme.color.ctaText} />
               )}
             </SpringPressable>
 
@@ -951,9 +1136,11 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
               value={inputText}
               onChangeText={setInputText}
               placeholder={
-                listening
-                  ? `Listening (${selectedChip.label})...`
-                  : `Ask or refine in ${selectedChip.label}...`
+                liveCallState === 'connected'
+                  ? 'Live 1-to-1 call active — speak or type...'
+                  : listening
+                    ? `Listening (${selectedChip.label})...`
+                    : `Talk or ask Mila in ${selectedChip.label}...`
               }
               placeholderTextColor={theme.color.muted}
               onSubmitEditing={() => void sendMessage(inputText)}
@@ -974,7 +1161,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
               onPress={() => void sendMessage(inputText)}
               disabled={sending || !inputText.trim()}
               accessibilityRole="button"
-              accessibilityLabel="Send prompt to Saathi AI"
+              accessibilityLabel="Send message to Mila"
               style={[
                 styles.sendBtn,
                 {
