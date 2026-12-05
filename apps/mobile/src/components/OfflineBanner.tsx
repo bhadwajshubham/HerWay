@@ -1,5 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
-import { theme } from '../theme';
+import { useTheme } from '../context/ThemeContext';
 
 interface OfflineBannerProps {
   visible: boolean;
@@ -7,6 +7,7 @@ interface OfflineBannerProps {
 }
 
 export function OfflineBanner({ visible, lastUpdatedLabel }: OfflineBannerProps) {
+  const { theme } = useTheme();
   if (!visible) return null;
 
   return (
@@ -18,13 +19,30 @@ export function OfflineBanner({ visible, lastUpdatedLabel }: OfflineBannerProps)
           ? `Offline. Last known information: ${lastUpdatedLabel}`
           : 'Offline. Showing last known information.'
       }
-      style={styles.banner}
+      style={[
+        styles.banner,
+        {
+          backgroundColor: theme.color.surfaceRaised,
+          borderColor: theme.color.warningBorder,
+          borderRadius: theme.radius.lg,
+          marginHorizontal: theme.layout.screenPadding
+        }
+      ]}
     >
-      <View style={styles.dot} />
+      <View style={[styles.dot, { backgroundColor: theme.color.warning }]} />
       <View style={styles.copy}>
-        <Text style={styles.title}>Offline</Text>
+        <Text style={[styles.title, { color: theme.color.ink, fontFamily: theme.font.bold }]}>
+          Offline
+        </Text>
         {lastUpdatedLabel ? (
-          <Text style={styles.subtitle}>Last known: {lastUpdatedLabel}</Text>
+          <Text
+            style={[
+              styles.subtitle,
+              { color: theme.color.textSecondary, fontFamily: theme.font.regular }
+            ]}
+          >
+            Last known: {lastUpdatedLabel}
+          </Text>
         ) : null}
       </View>
     </View>
@@ -36,11 +54,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
-    borderColor: 'rgba(255, 106, 0, 0.45)',
-    borderRadius: theme.radius.lg,
-    marginHorizontal: theme.layout.screenPadding,
     marginTop: 8,
     paddingHorizontal: 14,
     paddingVertical: 10
@@ -48,21 +62,16 @@ const styles = StyleSheet.create({
   dot: {
     width: 8,
     height: 8,
-    borderRadius: 4,
-    backgroundColor: theme.color.orange
+    borderRadius: 4
   },
   copy: {
     flex: 1
   },
   title: {
-    color: theme.color.white,
-    fontSize: 13,
-    fontFamily: theme.font.bold
+    fontSize: 13
   },
   subtitle: {
-    color: theme.color.muted,
     fontSize: 12,
-    fontFamily: theme.font.regular,
     marginTop: 2
   }
 });

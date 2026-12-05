@@ -6,6 +6,7 @@ const PROFILES = 'captainProfiles';
 
 export interface CaptainProfileInput {
   displayName: string;
+  photoURL?: string | null;
   vehicle: string;
   plate: string;
 }
@@ -19,6 +20,7 @@ export async function ensureCaptainProfile(
   const captain: Captain = {
     uid,
     displayName: input.displayName.trim(),
+    ...(input.photoURL ? { photoURL: input.photoURL.trim() } : {}),
     vehicle: input.vehicle.trim(),
     plate: input.plate.trim().toUpperCase(),
     rating: 5,
@@ -36,6 +38,7 @@ export async function getCaptainProfile(uid: string): Promise<Captain | null> {
   return {
     uid,
     displayName: String(data.displayName ?? ''),
+    ...(typeof data.photoURL === 'string' && data.photoURL ? { photoURL: data.photoURL } : {}),
     vehicle: String(data.vehicle ?? ''),
     plate: String(data.plate ?? ''),
     rating: Number(data.rating ?? 5),

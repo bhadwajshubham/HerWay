@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { FcmDeviceRegistrationSchema } from '@herway/shared';
-import { readFirebaseIdToken } from '../auth/session';
+import { getFreshFirebaseIdToken } from '../auth/firebaseClient';
 import { getApiUrl } from '../config/apiUrl';
 
 export async function registerCurrentDevice(appVariant: 'rider' | 'driver'): Promise<void> {
@@ -15,7 +15,7 @@ export async function registerCurrentDevice(appVariant: 'rider' | 'driver'): Pro
     projectId: (Constants.expoConfig?.extra?.easProjectId as string | undefined) ?? undefined
   });
   const token = tokenResponse.data;
-  const idToken = await readFirebaseIdToken();
+  const idToken = await getFreshFirebaseIdToken();
   if (!idToken) return;
 
   const payload = FcmDeviceRegistrationSchema.parse({

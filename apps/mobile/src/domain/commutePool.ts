@@ -8,6 +8,7 @@ export const COMMUTE_DAYS: readonly CommuteDay[] = ['Mon', 'Tue', 'Wed', 'Thu', 
 
 export interface CommutePoolMeta {
   vehicleMode: PoolVehicleMode;
+  vehicleModel: string;
   logoutWindow: string;
   activeDays: CommuteDay[];
   monthlyEstimateInr: number;
@@ -28,6 +29,7 @@ export function computeMonthlySplitInr(
 
 export function encodeCommutePoolNote(meta: {
   vehicleMode: PoolVehicleMode;
+  vehicleModel?: string;
   logoutWindow: string;
   activeDays: CommuteDay[];
   fareShareInr: number;
@@ -36,9 +38,11 @@ export function encodeCommutePoolNote(meta: {
   const days = meta.activeDays.length > 0 ? meta.activeDays : DEFAULT_DAYS;
   const monthly = computeMonthlySplitInr(meta.fareShareInr, days.length);
   const modeLabel = meta.vehicleMode === 'scooty_pool' ? 'Scooty-pool' : 'Carpool';
+  const cleanModel = meta.vehicleModel?.replace(/[[\]·]/g, '').trim();
   const windowText = meta.logoutWindow.trim() || '6:15–6:45 PM';
   const extra = meta.noteText?.trim();
-  const header = `[${modeLabel} · ${windowText} · ${days.join('/')} · ~₹${monthly}/mo]`;
+  const parts = [modeLabel, ...(cleanModel ? [cleanModel] : []), windowText, days.join('/'), `~₹${monthly}/mo`];
+  const header = `[${parts.join(' · ')}]`;
   return extra ? `${header} ${extra}` : header;
 }
 
@@ -55,7 +59,7 @@ export function parseCommutePoolMeta(
 
   const segments = metaPart.split('·').map((s) => s.trim()).filter(Boolean);
   const logoutWindow =
-    segments.find((seg) => /\d{1,2}:\d{2}/.test(seg) || /am|pm/i.test(seg)) ?? '6:15–6:45 PM';
+    segments.find((seg) => /\d{1,2}:\d{2}/.test(seg) || /\d+\s*(am|pm)/i.test(seg)) ?? '6:15–6:45 PM';
 
   const daysSeg = segments.find((seg) =>
     COMMUTE_DAYS.some((d) => new RegExp(`\\b${d}\\b`).test(seg))
@@ -65,10 +69,21 @@ export function parseCommutePoolMeta(
   );
   const activeDays: CommuteDay[] = parsedDays.length > 0 ? parsedDays : [...DEFAULT_DAYS];
 
+  const vehicleModel =
+    segments.find(
+      (seg) =>
+        seg !== 'Carpool' &&
+        seg !== 'Scooty-pool' &&
+        seg !== logoutWindow &&
+        seg !== daysSeg &&
+        !seg.startsWith('~₹')
+    ) ?? (vehicleMode === 'scooty_pool' ? 'Scooty' : 'Car');
+
   const monthlyEstimateInr = computeMonthlySplitInr(pool.fareShareInr, activeDays.length);
 
   return {
     vehicleMode,
+    vehicleModel,
     logoutWindow,
     activeDays,
     monthlyEstimateInr,

@@ -13,25 +13,48 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
-  CarFront,
   CheckCircle2,
+  EyeOff,
+  Headphones,
   KeyRound,
+  Lightbulb,
   MessageCircle,
   Navigation,
   IndianRupee,
+  Plus,
+  Radio,
   Share2,
+  ShieldAlert,
   ShieldCheck,
-  Siren,
   Star,
   Users
 } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import type { RideStatus } from '@herway/shared';
-import { theme } from '../src/theme';
+import {
+  SAFE_STEP_GUARDIAN_BONUS_INR,
+  type RidePaymentMethod,
+  type RideStatus
+} from '@herway/shared';
+import { useTheme } from '../src/context/ThemeContext';
+import { useSafetySheet } from '../src/context/SafetySheetContext';
+import type { AppTheme } from '../src/theme';
+import { AppleBottomSheet } from '../src/components/AppleBottomSheet';
+import { SosShieldButton } from '../src/components/SosShieldButton';
 import { SpringPressable } from '../src/components/SpringPressable';
+import { UserAvatar } from '../src/components/UserAvatar';
+import { VehicleShowcase } from '../src/components/VehicleShowcase';
 import { FadeIn, PopIn, Pulse } from '../src/components/motion';
 import { OpenStreetMap } from '../src/components/OpenStreetMap';
-import { cancelRide, subscribeRide, type RideWithPin } from '../src/firebase/rides';
+import { hapticLight, hapticSelection, hapticSuccess, hapticWarning } from '../src/lib/haptics';
+import {
+  advanceDemoRide,
+  cancelRide,
+  isDemoRideId,
+  selectRidePayment,
+  subscribeRide,
+  subscribeRiderPin,
+  type RideWithPin
+} from '../src/firebase/rides';
 import { subscribeLiveLocation, type LiveFix } from '../src/firebase/liveLocation';
 import { getActiveRideId } from '../src/firebase/activeRide';
 import { useIdentity } from '../src/firebase/useIdentity';
@@ -44,8 +67,17 @@ import {
 } from '../src/domain/osrm';
 
 const TRIP_STEPS = ['Matched', 'En route', 'Arrived', 'In transit'] as const;
+const SILENT_STATUS_CHIPS = ['At Security Gate', 'At Main Porch', 'Checking Plate'] as const;
+const SAFE_STEP_INITIAL_SECONDS = 90;
 
-const STATUS_META: Record<
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function buildStatusMeta(theme: AppTheme): Record<
   RideStatus,
   {
     title: string;
@@ -54,64 +86,77 @@ const STATUS_META: Record<
     softBg: string;
     stepIndex: number;
   }
-> = {
-  SEARCHING: {
-    title: 'Finding your captain',
-    detail: 'Matching you with a verified woman captain nearby.',
-    tone: theme.color.warning,
-    softBg: theme.color.warningSoft,
-    stepIndex: 0
-  },
-  DRIVER_ACCEPTED: {
-    title: 'Captain on the way',
-    detail: 'Share your 4-digit Start PIN when your captain arrives.',
-    tone: theme.color.primary,
-    softBg: theme.color.primarySoft,
-    stepIndex: 1
-  },
-  ARRIVED: {
-    title: 'Captain has arrived',
-    detail: 'Verify the plate and share your 4-digit Start PIN to begin.',
-    tone: theme.color.safe,
-    softBg: theme.color.safeSoft,
-    stepIndex: 2
-  },
-  IN_TRANSIT: {
-    title: 'On the way',
-    detail: 'You are in transit. Share your live trip with a trusted contact.',
-    tone: theme.color.safe,
-    softBg: theme.color.safeSoft,
-    stepIndex: 3
-  },
-  COMPLETED: {
-    title: 'Ride completed',
-    detail: 'Thanks for riding with HerWay. Stay safe.',
-    tone: theme.color.safe,
-    softBg: theme.color.safeSoft,
-    stepIndex: 4
-  },
-  CANCELLED: {
-    title: 'Ride cancelled',
-    detail: 'This ride was cancelled. Book again whenever you are ready.',
-    tone: theme.color.sos,
-    softBg: theme.color.sosSoft,
-    stepIndex: -1
-  }
-};
+> {
+  return {
+    SEARCHING: {
+      title: 'Finding your captain',
+      detail: 'Matching you with a verified woman captain nearby.',
+      tone: theme.color.warning,
+      softBg: theme.color.warningSoft,
+      stepIndex: 0
+    },
+    DRIVER_ACCEPTED: {
+      title: 'Captain on the way',
+      detail: 'Verify the plate and share your 4-digit Start PIN on boarding.',
+      tone: theme.color.primary,
+      softBg: theme.color.primarySoft,
+      stepIndex: 1
+    },
+    ARRIVED: {
+      title: 'Captain has arrived',
+      detail: 'Flash your Pickup Beacon or share your 4-digit Start PIN.',
+      tone: theme.color.safe,
+      softBg: theme.color.safeSoft,
+      stepIndex: 2
+    },
+    IN_TRANSIT: {
+      title: 'On the way',
+      detail: 'You are in transit. Quiet Security stays one tap away.',
+      tone: theme.color.safe,
+      softBg: theme.color.safeSoft,
+      stepIndex: 3
+    },
+    COMPLETED: {
+      title: 'Ride completed',
+      detail: 'Thanks for riding with HerWay. Stay safe.',
+      tone: theme.color.safe,
+      softBg: theme.color.safeSoft,
+      stepIndex: 4
+    },
+    CANCELLED: {
+      title: 'Ride cancelled',
+      detail: 'This ride was cancelled. Book again whenever you are ready.',
+      tone: theme.color.sos,
+      softBg: theme.color.sosSoft,
+      stepIndex: -1
+    }
+  };
+}
 
 export default function TripLiveScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
+  const { openSafetySheet } = useSafetySheet();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const statusMeta = useMemo(() => buildStatusMeta(theme), [theme]);
   const params = useLocalSearchParams<{ rideId?: string }>();
   const identity = useIdentity();
 
   const [resolvedRideId, setResolvedRideId] = useState<string>(params.rideId ?? '');
   const [ride, setRide] = useState<RideWithPin | null>(null);
+  const [riderPin, setRiderPin] = useState('');
   const [hasLoadedRide, setHasLoadedRide] = useState(false);
   const [liveFix, setLiveFix] = useState<LiveFix | null>(null);
   const [route, setRoute] = useState<OsrmRouteResult | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [cancelling, setCancelling] = useState(false);
-  const [paidMethod, setPaidMethod] = useState<'UPI' | 'Cash' | null>(null);
+  const [beaconOpen, setBeaconOpen] = useState(false);
+  const [submittingPayment, setSubmittingPayment] = useState(false);
+  const [guardianActive, setGuardianActive] = useState(false);
+  const [guardianRemainingSec, setGuardianRemainingSec] = useState(SAFE_STEP_INITIAL_SECONDS);
+  const [guardianConfirmed, setGuardianConfirmed] = useState(false);
+  const [guardianEscalated, setGuardianEscalated] = useState(false);
+  const [plateAuditResult, setPlateAuditResult] = useState<'matched' | 'mismatch' | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -136,6 +181,7 @@ export default function TripLiveScreen() {
   useEffect(() => {
     if (!resolvedRideId) {
       setHasLoadedRide(true);
+      setRiderPin('');
       return;
     }
     setHasLoadedRide(false);
@@ -151,7 +197,11 @@ export default function TripLiveScreen() {
         setHasLoadedRide(true);
       }
     );
-    return () => unsubscribe();
+    const unsubPin = subscribeRiderPin(resolvedRideId, setRiderPin);
+    return () => {
+      unsubscribe();
+      unsubPin();
+    };
   }, [resolvedRideId]);
 
   useEffect(() => {
@@ -190,21 +240,112 @@ export default function TripLiveScreen() {
     return () => clearInterval(timer);
   }, [liveFix, isActive]);
 
-  const meta = ride ? STATUS_META[ride.status] : null;
+  useEffect(() => {
+    setGuardianActive(false);
+    setGuardianConfirmed(false);
+    setGuardianEscalated(false);
+    setGuardianRemainingSec(SAFE_STEP_INITIAL_SECONDS);
+    setPlateAuditResult(null);
+  }, [resolvedRideId]);
+
+  // Enter Safe-Step Guardian Mode automatically on fresh completion when requested
+  useEffect(() => {
+    if (!ride) return;
+    const isFreshCompletion = ride.updatedAt === 0 || Date.now() - ride.updatedAt < 15 * 60_000;
+    const canEnterGuardian = !identity.uid || ride.riderUid === identity.uid;
+    if (
+      ride.status === 'COMPLETED' &&
+      ride.safeStepWait === true &&
+      ride.paymentStatus !== 'PAID' &&
+      isFreshCompletion &&
+      canEnterGuardian &&
+      !guardianConfirmed &&
+      !guardianActive
+    ) {
+      setGuardianRemainingSec(SAFE_STEP_INITIAL_SECONDS);
+      setGuardianEscalated(false);
+      setGuardianActive(true);
+    }
+  }, [guardianActive, guardianConfirmed, identity.uid, ride]);
+
+  useEffect(() => {
+    if (!guardianActive || guardianConfirmed) return;
+    const timer = setInterval(() => {
+      setGuardianRemainingSec((prev) => {
+        if (prev <= 1) {
+          setGuardianEscalated(true);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [guardianActive, guardianConfirmed]);
+
+  useEffect(() => {
+    if (guardianEscalated) {
+      hapticWarning();
+    }
+  }, [guardianEscalated]);
+
+  const handleConfirmInside = () => {
+    hapticSuccess();
+    setGuardianConfirmed(true);
+    setGuardianActive(false);
+    setGuardianEscalated(false);
+  };
+
+  const handleExtendGuardian = () => {
+    hapticSelection();
+    setGuardianEscalated(false);
+    setGuardianRemainingSec((prev) => Math.min(300, prev + 60));
+  };
+
+  const handleTriggerGuardianDemo = () => {
+    hapticLight();
+    setGuardianConfirmed(false);
+    setGuardianEscalated(false);
+    setGuardianRemainingSec(SAFE_STEP_INITIAL_SECONDS);
+    setGuardianActive(true);
+  };
+
+  const meta = ride ? statusMeta[ride.status] : null;
   const isRider = Boolean(ride && identity.uid && ride.riderUid === identity.uid);
   const canCancel = isRider && isActive;
   const gpsAgeSec = liveFix ? Math.max(0, Math.round((now - liveFix.updatedAt) / 1000)) : null;
   const isGpsStale = gpsAgeSec !== null && gpsAgeSec > 30;
+  const resolvedStartPin = riderPin || ride?.startPin || '';
   const showStartPin = Boolean(
-    ride && (ride.status === 'DRIVER_ACCEPTED' || ride.status === 'ARRIVED')
+    ride &&
+      resolvedStartPin &&
+      (ride.status === 'DRIVER_ACCEPTED' || ride.status === 'ARRIVED')
   );
 
-  const executeCancel = async () => {
+  const handlePaymentSelect = async (method: RidePaymentMethod) => {
+    if (!ride || !identity.uid || submittingPayment) return;
+    setSubmittingPayment(true);
+    setError('');
+    try {
+      await selectRidePayment(ride.rideId, identity.uid, method);
+      hapticSuccess();
+    } catch (payError) {
+      setError(payError instanceof Error ? payError.message : 'Could not update payment status');
+    } finally {
+      setSubmittingPayment(false);
+    }
+  };
+
+  const executeCancel = async (safetyReason = false) => {
     if (!ride || !identity.uid || cancelling) return;
     setCancelling(true);
     setError('');
     try {
       await cancelRide(ride.rideId, identity.uid);
+      if (safetyReason) {
+        hapticWarning();
+      } else {
+        hapticLight();
+      }
     } catch (cancelError) {
       setError(cancelError instanceof Error ? cancelError.message : 'Could not cancel ride');
     } finally {
@@ -217,14 +358,19 @@ export default function TripLiveScreen() {
     if (Platform.OS === 'web') {
       const confirmed =
         typeof window !== 'undefined'
-          ? window.confirm('Cancel this ride? Your captain will be notified immediately.')
+          ? window.confirm('Cancel this ride? Safety-related exits carry ₹0 cancellation fee.')
           : true;
-      if (confirmed) void executeCancel();
+      if (confirmed) void executeCancel(false);
       return;
     }
-    Alert.alert('Cancel this ride?', 'Your captain will be notified immediately.', [
+    Alert.alert('Cancel this ride?', 'Safety-related exits always carry ₹0 fee.', [
       { text: 'Keep ride', style: 'cancel' },
-      { text: 'Cancel ride', style: 'destructive', onPress: () => void executeCancel() }
+      {
+        text: 'Vehicle / captain mismatch (₹0 fee)',
+        style: 'destructive',
+        onPress: () => void executeCancel(true)
+      },
+      { text: 'Cancel ride', style: 'destructive', onPress: () => void executeCancel(false) }
     ]);
   };
 
@@ -252,34 +398,43 @@ export default function TripLiveScreen() {
       >
         <View style={styles.topBar}>
           <SpringPressable
+            haptic="light"
             onPress={() => router.back()}
             accessibilityRole="button"
             accessibilityLabel="Go back"
             style={styles.iconButton}
           >
-            <ArrowLeft size={22} color={theme.color.white} />
+            <ArrowLeft size={21} color={theme.color.ink} />
           </SpringPressable>
 
-          <View style={styles.womenOnlyPill}>
-            <ShieldCheck size={14} color={theme.color.teal} />
-            <Text style={styles.womenOnlyText}>WOMEN-ONLY</Text>
+          <View style={styles.topRightRow}>
+            <View style={styles.womenOnlyPill}>
+              <ShieldCheck size={14} color={theme.color.safe} />
+              <Text style={styles.womenOnlyText}>WOMEN-ONLY</Text>
+            </View>
+            <SosShieldButton compact />
           </View>
         </View>
 
         <FadeIn delay={40}>
           <View style={styles.mapWrapper}>
             <OpenStreetMap
-              height={230}
+              height={guardianActive ? 260 : 230}
               latitude={liveFix?.point.lat ?? ride?.pickupPoint.lat}
               longitude={liveFix?.point.lng ?? ride?.pickupPoint.lng}
               pickup={ride?.pickupPoint}
               dropoff={ride?.dropoffPoint}
+              captain={liveFix?.point ?? (guardianActive && ride?.dropoffPoint ? { lat: ride.dropoffPoint.lat - 0.00024, lng: ride.dropoffPoint.lng - 0.00018 } : undefined)}
               routeCoordinates={route?.coordinates}
-              label="Live trip map"
+              headlightBeam={guardianActive}
+              privacyDropRadius={Boolean(ride?.privacyDrop) && !guardianActive}
+              label={guardianActive ? 'Safe-Step 3D Headlight Guardian map' : 'Live trip map'}
             />
-            {isActive ? (
+            {isActive || guardianActive ? (
               <View style={styles.mapOverlayBadge}>
-                {liveFix && !isGpsStale ? (
+                {guardianActive ? (
+                  <Lightbulb size={13} color={theme.color.warning} />
+                ) : liveFix && !isGpsStale ? (
                   <Pulse>
                     <View style={[styles.liveDot, { backgroundColor: theme.color.teal }]} />
                   </Pulse>
@@ -290,11 +445,13 @@ export default function TripLiveScreen() {
                   />
                 )}
                 <Text style={styles.mapOverlayText}>
-                  {liveFix
-                    ? isGpsStale
-                      ? `GPS delayed (${gpsAgeSec}s)`
-                      : `Live GPS · ${gpsAgeSec}s ago`
-                    : 'Pickup area'}
+                  {guardianActive
+                    ? 'Headlights illuminating walkway'
+                    : liveFix
+                      ? isGpsStale
+                        ? `GPS delayed (${gpsAgeSec}s)`
+                        : `Live GPS · ${gpsAgeSec}s ago`
+                      : 'Pickup area'}
                 </Text>
               </View>
             ) : null}
@@ -342,6 +499,205 @@ export default function TripLiveScreen() {
 
         {ride && meta ? (
           <>
+            {isDemoRideId(ride.rideId) ? (
+              <View style={[styles.card, { borderColor: theme.color.warningBorder }]}>
+                <Text style={[styles.guardianEyebrow, { color: theme.color.warning }]}>
+                  LOCAL DEMO SIMULATION
+                </Text>
+                <Text style={[styles.mutedText, styles.spacedSix]}>
+                  Firestore client rules are not deployed yet. Step through Captain Ananya&apos;s arrival and Safe-Step 90s Guardian below.
+                </Text>
+                {ride.status !== 'COMPLETED' && ride.status !== 'CANCELLED' ? (
+                  <SpringPressable
+                    onPress={() => {
+                      hapticSelection();
+                      void advanceDemoRide(ride.rideId);
+                    }}
+                    accessibilityRole="button"
+                    style={styles.primaryCta}
+                  >
+                    <Text style={styles.primaryCtaText}>
+                      {ride.status === 'SEARCHING'
+                        ? 'Simulate Captain Assigned →'
+                        : ride.status === 'DRIVER_ACCEPTED'
+                          ? 'Simulate Captain Arrived →'
+                          : ride.status === 'ARRIVED'
+                            ? 'Simulate Start Ride →'
+                            : 'Simulate Drop-off (Safe-Step 90s) →'}
+                    </Text>
+                  </SpringPressable>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* Last-50-Meter Safe-Step Guardian Drop-Off Experience */}
+            {guardianActive ? (
+              <PopIn delay={30}>
+                <View
+                  style={[
+                    styles.guardianCard,
+                    guardianEscalated && {
+                      borderColor: theme.color.sosBorder,
+                      backgroundColor: theme.color.surfaceRaised
+                    }
+                  ]}
+                >
+                  <View style={styles.guardianHeaderRow}>
+                    <View style={styles.guardianBadgeRow}>
+                      <Pulse>
+                        <Lightbulb size={15} color={guardianEscalated ? theme.color.sosSubtext : theme.color.warning} />
+                      </Pulse>
+                      <Text
+                        style={[
+                          styles.guardianEyebrow,
+                          { color: guardianEscalated ? theme.color.sosSubtext : theme.color.warning }
+                        ]}
+                      >
+                        {guardianEscalated ? 'AUTO-ESCALATION ACTIVE' : 'SAFE-STEP GUARDIAN MODE'}
+                      </Text>
+                    </View>
+                    <Text style={styles.guardianCountdown}>
+                      {formatCountdown(guardianRemainingSec)}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.guardianHeadline}>
+                    {guardianEscalated
+                      ? '90 seconds elapsed — checking in'
+                      : 'Captain is parked with headlights on'}
+                  </Text>
+                  <Text style={styles.guardianCopy}>
+                    {guardianEscalated
+                      ? 'Alerting your Office Circle & prompting Captain check-in. Tap below once inside your gate.'
+                      : `Walk safely to your gate at ${ride.dropoff}. Captain earns a +₹${SAFE_STEP_GUARDIAN_BONUS_INR} Guardian Bonus once you confirm.`}
+                  </Text>
+
+                  <View style={styles.guardianProgressTrack}>
+                    <View
+                      style={[
+                        styles.guardianProgressFill,
+                        {
+                          width: `${Math.max(4, Math.min(100, (guardianRemainingSec / SAFE_STEP_INITIAL_SECONDS) * 100))}%`,
+                          backgroundColor: guardianEscalated ? theme.color.sos : theme.color.safe
+                        }
+                      ]}
+                    />
+                  </View>
+
+                  <View style={styles.guardianActionsRow}>
+                    <SpringPressable
+                      haptic="light"
+                      onPress={handleConfirmInside}
+                      accessibilityRole="button"
+                      style={styles.insideBtn}
+                    >
+                      <CheckCircle2 size={18} color="#0B0B0D" />
+                      <Text style={styles.insideBtnText}>I&apos;m Safely Inside</Text>
+                    </SpringPressable>
+
+                    <SpringPressable
+                      haptic="selection"
+                      onPress={handleExtendGuardian}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add 1 minute to Safe-Step wait"
+                      style={styles.extendBtn}
+                    >
+                      <Plus size={14} color={theme.color.ink} />
+                      <Text style={styles.extendBtnText}>1 min</Text>
+                    </SpringPressable>
+                  </View>
+
+                  {guardianEscalated ? (
+                    <SpringPressable
+                      haptic="light"
+                      onPress={() => openSafetySheet({ pin: resolvedStartPin, rideId: ride.rideId })}
+                      accessibilityRole="button"
+                      style={styles.escalateSosBtn}
+                    >
+                      <ShieldAlert size={15} color={theme.color.sosSubtext} />
+                      <Text style={styles.escalateSosText}>Open Emergency SOS Circle</Text>
+                    </SpringPressable>
+                  ) : null}
+                </View>
+              </PopIn>
+            ) : null}
+
+            {guardianConfirmed && !guardianActive ? (
+              <FadeIn delay={20}>
+                <View style={styles.guardianConfirmedCard}>
+                  <CheckCircle2 size={18} color={theme.color.safe} />
+                  <View style={styles.pinCopy}>
+                    <Text style={styles.guardianConfirmedTitle}>
+                      Safely Inside · +₹{SAFE_STEP_GUARDIAN_BONUS_INR} Guardian Bonus unlocked
+                    </Text>
+                    {ride.notifyFamily ? (
+                      <Text style={styles.pinHint}>
+                        Family Live-Widget status: &ldquo;{ride.riderName.split(' ')[0]} reached home safely&rdquo;
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              </FadeIn>
+            ) : null}
+
+            {ride.captain ? (
+              <PopIn delay={40}>
+                <View style={styles.card}>
+                  <VehicleShowcase
+                    variant="hero"
+                    vehicleName={ride.captain.vehicle}
+                    plate={ride.captain.plate}
+                    badgeText={
+                      ride.captain.womenCaptain
+                        ? 'Women Captain · Verified Vehicle'
+                        : 'Verified Vehicle'
+                    }
+                  />
+                  <View style={styles.captainRow}>
+                    <UserAvatar
+                      uri={ride.captain.photoURL}
+                      name={ride.captain.displayName}
+                      size={46}
+                    />
+                    <View style={styles.captainInfo}>
+                      <View style={styles.captainNameRow}>
+                        <Text style={styles.captainName}>{ride.captain.displayName}</Text>
+                        <CheckCircle2 size={15} color={theme.color.teal} />
+                      </View>
+                      <View style={styles.ratingRow}>
+                        <Star
+                          size={13}
+                          color={theme.color.orange}
+                          fill={theme.color.orange}
+                        />
+                        <Text style={styles.ratingText}>
+                          {ride.captain.rating.toFixed(1)} ·{' '}
+                          {ride.captain.womenCaptain ? 'Women Captain' : 'Verified Captain'} ·{' '}
+                          {ride.captain.vehicle}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              </PopIn>
+            ) : ride.status === 'SEARCHING' ? (
+              <FadeIn delay={40}>
+                <View style={styles.card}>
+                  <VehicleShowcase
+                    variant="hero"
+                    optionId={
+                      ride.note?.toLowerCase().includes('comfort')
+                        ? 'comfort'
+                        : ride.note?.toLowerCase().includes('peer')
+                          ? 'peer'
+                          : 'calm'
+                    }
+                    badgeText="Matching Verified Captain..."
+                  />
+                </View>
+              </FadeIn>
+            ) : null}
+
             {showStartPin ? (
               <PopIn delay={60}>
                 <View style={styles.pinCard}>
@@ -350,7 +706,7 @@ export default function TripLiveScreen() {
                   </View>
                   <View style={styles.pinCopy}>
                     <Text style={styles.pinEyebrow}>4-DIGIT START PIN</Text>
-                    <Text style={styles.pinCode}>{ride.startPin}</Text>
+                    <Text style={styles.pinCode}>{resolvedStartPin}</Text>
                     <Text style={styles.pinHint}>
                       Share this PIN with your captain when you board.
                     </Text>
@@ -459,71 +815,117 @@ export default function TripLiveScreen() {
               </View>
             </FadeIn>
 
-            {ride.captain ? (
-              <PopIn delay={120}>
-                <View style={styles.card}>
-                  <View style={styles.captainRow}>
-                    <View style={styles.captainAvatar}>
-                      <CarFront size={24} color={theme.color.teal} />
-                    </View>
-                    <View style={styles.captainInfo}>
-                      <View style={styles.captainNameRow}>
-                        <Text style={styles.captainName}>{ride.captain.displayName}</Text>
-                        <CheckCircle2 size={15} color={theme.color.teal} />
-                      </View>
-                      <View style={styles.ratingRow}>
-                        <Star
-                          size={13}
-                          color={theme.color.orange}
-                          fill={theme.color.orange}
-                        />
-                        <Text style={styles.ratingText}>
-                          {ride.captain.rating.toFixed(1)} · {ride.captain.vehicle}
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={styles.plateBadge}>
-                      <Text style={styles.plateLabel}>PLATE</Text>
-                      <Text style={styles.plateText}>{ride.captain.plate}</Text>
-                    </View>
-                  </View>
-                </View>
-              </PopIn>
-            ) : null}
-
             <FadeIn delay={160}>
               <View style={styles.actionsRow}>
                 <SpringPressable
+                  haptic="light"
                   onPress={() =>
                     router.push({ pathname: '/ride-chat', params: { rideId: ride.rideId } })
                   }
                   accessibilityRole="button"
                   style={styles.actionTile}
                 >
-                  <MessageCircle size={21} color={theme.color.teal} />
+                  <MessageCircle size={20} color={theme.color.primary} />
                   <Text style={styles.actionLabel}>Ride chat</Text>
                 </SpringPressable>
 
-                <SpringPressable
-                  onPress={() => router.push('/safety')}
-                  accessibilityRole="button"
-                  style={[styles.actionTile, styles.safetyTile]}
-                >
-                  <Siren size={21} color={theme.color.danger} />
-                  <Text style={[styles.actionLabel, { color: theme.color.danger }]}>
-                    Safety SOS
-                  </Text>
-                </SpringPressable>
+                {isActive && ride.status !== 'IN_TRANSIT' ? (
+                  <SpringPressable
+                    haptic="selection"
+                    onPress={() => setBeaconOpen(true)}
+                    accessibilityRole="button"
+                    style={styles.actionTile}
+                  >
+                    <Radio size={20} color={theme.color.terracotta} />
+                    <Text style={styles.actionLabel}>Beacon</Text>
+                  </SpringPressable>
+                ) : (
+                  <SpringPressable
+                    haptic="light"
+                    onPress={() => openSafetySheet({ pin: resolvedStartPin, rideId: ride.rideId })}
+                    accessibilityRole="button"
+                    style={[styles.actionTile, styles.safetyTile]}
+                  >
+                    <ShieldCheck size={20} color={theme.color.sosSubtext} />
+                    <Text style={[styles.actionLabel, { color: theme.color.sosSubtext }]}>
+                      Security
+                    </Text>
+                  </SpringPressable>
+                )}
 
                 <SpringPressable
-                  onPress={() => void handleShare()}
+                  haptic="light"
+                  onPress={() => {
+                    hapticSuccess();
+                    void handleShare();
+                  }}
                   accessibilityRole="button"
                   style={styles.actionTile}
                 >
-                  <Share2 size={21} color={theme.color.teal} />
-                  <Text style={styles.actionLabel}>Share trip</Text>
+                  <Share2 size={20} color={theme.color.safe} />
+                  <Text style={styles.actionLabel}>
+                    {ride.notifyFamily ? 'Family pass' : 'Share trip'}
+                  </Text>
                 </SpringPressable>
               </View>
+
+              {(ride.safeStepWait || ride.vibePreset !== 'calm' || ride.privacyDrop || ride.status === 'IN_TRANSIT') ? (
+                <View style={styles.quickChipsRow}>
+                  {ride.vibePreset && ride.vibePreset !== 'calm' ? (
+                    <View style={styles.silentChip}>
+                      <Headphones size={12} color={theme.color.ink} />
+                      <Text style={styles.silentChipText}>
+                        {ride.vibePreset === 'quiet' ? 'Quiet · Headphones' : 'AC High'}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {ride.privacyDrop ? (
+                    <View style={styles.silentChip}>
+                      <EyeOff size={12} color={theme.color.safe} />
+                      <Text style={styles.silentChipText}>Privacy Drop ±80m</Text>
+                    </View>
+                  ) : null}
+
+                  {ride.status === 'IN_TRANSIT' && !guardianActive ? (
+                    <SpringPressable
+                      haptic="selection"
+                      onPress={handleTriggerGuardianDemo}
+                      accessibilityRole="button"
+                      style={[
+                        styles.silentChip,
+                        { borderColor: theme.color.borderAccent, backgroundColor: theme.color.terracottaSoft }
+                      ]}
+                    >
+                      <Lightbulb size={12} color={theme.color.terracotta} />
+                      <Text style={[styles.silentChipText, { color: theme.color.ink }]}>
+                        Arriving? Start Safe-Step 90s
+                      </Text>
+                    </SpringPressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {isActive && ride.status !== 'IN_TRANSIT' ? (
+                <View style={styles.quickChipsRow}>
+                  {SILENT_STATUS_CHIPS.map((chip) => (
+                    <SpringPressable
+                      key={chip}
+                      haptic="selection"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/ride-chat',
+                          params: { rideId: ride.rideId, prefill: chip }
+                        })
+                      }
+                      accessibilityRole="button"
+                      style={styles.silentChip}
+                    >
+                      <Text style={styles.silentChipText}>{chip}</Text>
+                    </SpringPressable>
+                  ))}
+                </View>
+              ) : null}
             </FadeIn>
 
             {canCancel ? (
@@ -541,7 +943,7 @@ export default function TripLiveScreen() {
               </SpringPressable>
             ) : null}
 
-            {ride.status === 'COMPLETED' && receiptQuote ? (
+            {ride.status === 'COMPLETED' && receiptQuote && !guardianActive ? (
               <FadeIn delay={100}>
                 <View style={styles.receiptCard}>
                   <View style={styles.receiptHeader}>
@@ -575,38 +977,50 @@ export default function TripLiveScreen() {
                     <Text style={styles.receiptTotalLabel}>Estimated fare (INR)</Text>
                     <Text style={styles.receiptTotal}>₹{receiptQuote.amount.toFixed(2)}</Text>
                   </View>
-                  {paidMethod ? (
+                  {ride.paymentStatus === 'PAID' ? (
                     <View accessibilityRole="alert" style={styles.paidBanner}>
                       <CheckCircle2 size={18} color={theme.color.success} />
                       <Text style={styles.paidText}>
-                        Payment recorded via {paidMethod}.
+                        Payment confirmed via {ride.paymentMethod ?? 'UPI'} · Settled.
                       </Text>
                     </View>
-                  ) : (
+                  ) : ride.paymentStatus === 'PENDING_CONFIRMATION' ? (
+                    <View accessibilityRole="alert" style={styles.paidBanner}>
+                      <CheckCircle2 size={18} color={theme.color.primary} />
+                      <Text style={[styles.paidText, { color: theme.color.ink }]}>
+                        {ride.paymentMethod ?? 'Payment'} submitted · Waiting for captain
+                        confirmation.
+                      </Text>
+                    </View>
+                  ) : isRider ? (
                     <View style={styles.paidChoices}>
                       <SpringPressable
-                        onPress={() => setPaidMethod('UPI')}
+                        haptic="selection"
+                        disabled={submittingPayment}
+                        onPress={() => void handlePaymentSelect('UPI')}
                         accessibilityRole="button"
-                        accessibilityLabel="Preview UPI payment method"
+                        accessibilityLabel="Mark paid via UPI"
                         style={styles.paidChoice}
                       >
                         <Text style={styles.paidChoiceText}>Paid via UPI</Text>
                       </SpringPressable>
                       <SpringPressable
-                        onPress={() => setPaidMethod('Cash')}
+                        haptic="selection"
+                        disabled={submittingPayment}
+                        onPress={() => void handlePaymentSelect('CASH')}
                         accessibilityRole="button"
-                        accessibilityLabel="Preview cash payment method"
+                        accessibilityLabel="Mark paid via Cash"
                         style={styles.paidChoice}
                       >
                         <Text style={styles.paidChoiceText}>Paid via Cash</Text>
                       </SpringPressable>
                     </View>
-                  )}
+                  ) : null}
                 </View>
               </FadeIn>
             ) : null}
 
-            {ride.status === 'COMPLETED' || ride.status === 'CANCELLED' ? (
+            {(ride.status === 'COMPLETED' || ride.status === 'CANCELLED') && !guardianActive ? (
               <FadeIn delay={80}>
                 <View style={styles.terminalCard}>
                   <View style={styles.terminalRow}>
@@ -617,6 +1031,43 @@ export default function TripLiveScreen() {
                         : 'Book a new ride whenever you are ready.'}
                     </Text>
                   </View>
+
+                  {ride.status === 'COMPLETED' ? (
+                    <View style={styles.plateAuditBox}>
+                      <Text style={styles.plateAuditLabel}>
+                        Did Captain &amp; plate match {ride.captain?.plate ?? 'your booking'}?
+                      </Text>
+                      {plateAuditResult === 'matched' ? (
+                        <Text style={styles.plateAuditDone}>
+                          Verified &amp; logged — thank you for keeping HerWay safe.
+                        </Text>
+                      ) : (
+                        <View style={styles.plateAuditRow}>
+                          <SpringPressable
+                            haptic="selection"
+                            onPress={() => {
+                              hapticSuccess();
+                              setPlateAuditResult('matched');
+                            }}
+                            style={styles.auditMatchBtn}
+                          >
+                            <Text style={styles.auditMatchText}>Yes, Matched</Text>
+                          </SpringPressable>
+                          <SpringPressable
+                            haptic="light"
+                            onPress={() => {
+                              setPlateAuditResult('mismatch');
+                              openSafetySheet({ rideId: ride.rideId });
+                            }}
+                            style={styles.auditFlagBtn}
+                          >
+                            <Text style={styles.auditFlagText}>Flag Mismatch</Text>
+                          </SpringPressable>
+                        </View>
+                      )}
+                    </View>
+                  ) : null}
+
                   <SpringPressable
                     onPress={() => router.push('/destination')}
                     accessibilityRole="button"
@@ -638,28 +1089,22 @@ export default function TripLiveScreen() {
         ) : null}
       </ScrollView>
       <View style={styles.stickyBar}>
-        <SpringPressable
-          onPress={() => router.push('/safety')}
-          accessibilityRole="button"
-          accessibilityLabel="Open Safety SOS"
-          style={styles.stickySosBtn}
-        >
-          <Siren size={18} color={theme.color.textOnSos} />
-          <Text style={styles.stickySosText}>SOS</Text>
-        </SpringPressable>
+        <SosShieldButton compact />
         {ride && isActive ? (
           <SpringPressable
+            haptic="light"
             onPress={() =>
               router.push({ pathname: '/ride-chat', params: { rideId: ride.rideId } })
             }
             accessibilityRole="button"
             style={styles.stickyActionBtn}
           >
-            <MessageCircle size={17} color={theme.color.white} />
+            <MessageCircle size={17} color={theme.color.ink} />
             <Text style={styles.stickyActionText}>Chat with Captain</Text>
           </SpringPressable>
         ) : (
           <SpringPressable
+            haptic="light"
             onPress={() => router.push('/destination')}
             accessibilityRole="button"
             style={styles.stickyPrimaryBtn}
@@ -668,11 +1113,38 @@ export default function TripLiveScreen() {
           </SpringPressable>
         )}
       </View>
+
+      {/* One-Tap Pickup Beacon Sheet */}
+      <AppleBottomSheet visible={beaconOpen} onClose={() => setBeaconOpen(false)}>
+        <View style={styles.beaconCard}>
+          <View style={styles.beaconPulseWrap}>
+            <Pulse>
+              <View style={styles.beaconRing} />
+            </Pulse>
+            <Radio size={26} color={theme.color.safe} />
+          </View>
+          <Text style={styles.beaconTitle}>Pickup Beacon Active</Text>
+          <Text style={styles.beaconSub}>
+            Show this screen at {ride?.pickup ?? 'your pickup gate'} so your captain spots you
+            without calling.
+          </Text>
+          {ride && resolvedStartPin ? (
+            <View style={styles.beaconPinBox}>
+              <Text style={styles.beaconPinLabel}>BOARDING START PIN</Text>
+              <Text style={styles.beaconPinCode}>{resolvedStartPin}</Text>
+              {ride.captain?.plate ? (
+                <Text style={styles.beaconPlate}>Verify Plate: {ride.captain.plate}</Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      </AppleBottomSheet>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.color.surface
@@ -729,9 +1201,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: theme.color.glassBg,
     borderWidth: 1,
-    borderColor: theme.color.border,
+    borderColor: theme.color.glassBorder,
     borderRadius: theme.radius.pill,
     paddingHorizontal: 12,
     paddingVertical: 6
@@ -742,7 +1214,7 @@ const styles = StyleSheet.create({
     borderRadius: 4
   },
   mapOverlayText: {
-    color: theme.color.white,
+    color: theme.color.ink,
     fontSize: 12,
     fontFamily: theme.font.semibold
   },
@@ -750,15 +1222,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 12,
     right: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: theme.color.glassBg,
     borderWidth: 1,
-    borderColor: theme.color.primaryBorder,
+    borderColor: theme.color.glassBorder,
     borderRadius: theme.radius.pill,
     paddingHorizontal: 11,
     paddingVertical: 5
   },
   etaBadgeText: {
-    color: theme.color.teal,
+    color: theme.color.ink,
     fontSize: 11,
     fontFamily: theme.font.bold
   },
@@ -978,27 +1450,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: theme.font.regular,
     marginLeft: 4
-  },
-  plateBadge: {
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.color.surface,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    alignItems: 'center'
-  },
-  plateLabel: {
-    color: theme.color.muted,
-    fontSize: 9,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.8
-  },
-  plateText: {
-    color: theme.color.white,
-    fontFamily: theme.font.bold,
-    fontSize: 13,
-    marginTop: 1
   },
   actionsRow: {
     flexDirection: 'row',
@@ -1271,5 +1722,277 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.lg,
     backgroundColor: theme.color.surfaceElevated,
     marginTop: 4
+  },
+  topRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  quickChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10
+  },
+  silentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised
+  },
+  silentChipText: {
+    color: theme.color.textSecondary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  beaconCard: {
+    borderRadius: 24,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.borderDark,
+    padding: 22,
+    alignItems: 'center',
+    gap: 10
+  },
+  beaconPulseWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: theme.color.safeSoft,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  beaconRing: {
+    position: 'absolute',
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 2,
+    borderColor: theme.color.safeBorder
+  },
+  beaconTitle: {
+    color: theme.color.ink,
+    fontSize: 20,
+    fontFamily: theme.font.bold,
+    letterSpacing: -0.3
+  },
+  beaconSub: {
+    color: theme.color.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19
+  },
+  beaconPinBox: {
+    width: '100%',
+    borderRadius: 18,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4
+  },
+  beaconPinLabel: {
+    color: theme.color.textSecondary,
+    fontSize: 10,
+    fontFamily: theme.font.bold,
+    letterSpacing: 1
+  },
+  beaconPinCode: {
+    color: theme.color.safe,
+    fontSize: 32,
+    fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 6
+  },
+  beaconPlate: {
+    color: theme.color.ink,
+    fontSize: 12,
+    fontFamily: theme.font.semibold,
+    marginTop: 2
+  },
+  guardianCard: {
+    marginTop: 14,
+    borderRadius: theme.radius.xl,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.warningBorder,
+    padding: 18,
+    gap: 10
+  },
+  guardianHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  guardianBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  guardianEyebrow: {
+    fontSize: 10,
+    fontFamily: theme.font.bold,
+    letterSpacing: 1
+  },
+  guardianCountdown: {
+    color: theme.color.ink,
+    fontSize: 22,
+    fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.4
+  },
+  guardianHeadline: {
+    color: theme.color.ink,
+    fontSize: 18,
+    fontFamily: theme.font.bold,
+    letterSpacing: -0.3
+  },
+  guardianCopy: {
+    color: theme.color.textSecondary,
+    fontSize: 13,
+    lineHeight: 19
+  },
+  guardianProgressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: theme.color.surfaceElevated,
+    overflow: 'hidden'
+  },
+  guardianProgressFill: {
+    height: '100%',
+    borderRadius: 3
+  },
+  guardianActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4
+  },
+  insideBtn: {
+    flex: 1,
+    minHeight: 50,
+    borderRadius: 16,
+    backgroundColor: theme.color.safe,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8
+  },
+  insideBtnText: {
+    color: '#0B0B0D',
+    fontSize: 15,
+    fontFamily: theme.font.bold
+  },
+  extendBtn: {
+    minWidth: 86,
+    minHeight: 50,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.borderDark,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4
+  },
+  extendBtnText: {
+    color: theme.color.ink,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  escalateSosBtn: {
+    minHeight: 42,
+    borderRadius: 12,
+    backgroundColor: theme.color.sosSoft,
+    borderWidth: 1,
+    borderColor: theme.color.sosBorder,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6
+  },
+  escalateSosText: {
+    color: theme.color.sosSubtext,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  guardianConfirmedCard: {
+    marginTop: 14,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.safeSoft,
+    borderWidth: 1,
+    borderColor: theme.color.safeBorder,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+  guardianConfirmedTitle: {
+    color: theme.color.safe,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  plateAuditBox: {
+    marginTop: 12,
+    borderRadius: 14,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    padding: 12,
+    gap: 8
+  },
+  plateAuditLabel: {
+    color: theme.color.ink,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  plateAuditDone: {
+    color: theme.color.safe,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  plateAuditRow: {
+    flexDirection: 'row',
+    gap: 8
+  },
+  auditMatchBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: theme.color.safeSoft,
+    borderWidth: 1,
+    borderColor: theme.color.safeBorder,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  auditMatchText: {
+    color: theme.color.safe,
+    fontSize: 12,
+    fontFamily: theme.font.bold
+  },
+  auditFlagBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: theme.color.sosSoft,
+    borderWidth: 1,
+    borderColor: theme.color.sosBorder,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  auditFlagText: {
+    color: theme.color.sosSubtext,
+    fontSize: 12,
+    fontFamily: theme.font.bold
   }
-});
+  });
+}

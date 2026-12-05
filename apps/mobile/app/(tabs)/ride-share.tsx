@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
@@ -10,25 +10,43 @@ import {
   Clock3,
   Lock,
   MapPin,
+  MessageCircle,
   Minus,
   Plus,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
-  SlidersHorizontal,
-  UserRound,
   Users,
   Wallet
 } from 'lucide-react-native';
-import { PoolCreateSchema, type Pool } from '@herway/shared';
-import { readFirebaseIdToken } from '../src/auth/session';
-import { getApiUrl } from '../src/config/apiUrl';
-import { theme } from '../src/theme';
-import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
-import { FadeIn } from '../src/components/motion';
-import { createPool, joinPool, setPoolDailyStatus, subscribeOpenPoolsWithDailyStatus } from '../src/firebase/pools';
-import { useIdentity } from '../src/firebase/useIdentity';
+import { PoolCreateSchema, type Pool, type PoolChatMessage } from '@herway/shared';
+import { readFirebaseIdToken } from '../../src/auth/session';
+import { getApiUrl } from '../../src/config/apiUrl';
+import { useTheme } from '../../src/context/ThemeContext';
+import type { AppTheme } from '../../src/theme';
+import { AppleBottomSheet } from '../../src/components/AppleBottomSheet';
+import { SlidingSegmentedControl } from '../../src/components/SlidingSegmentedControl';
+import { SosShieldButton } from '../../src/components/SosShieldButton';
+import { SpringPressable } from '../../src/components/SpringPressable';
+import { UserAvatar } from '../../src/components/UserAvatar';
+import { FadeIn } from '../../src/components/motion';
+import { hapticLight, hapticSelection, hapticSuccess } from '../../src/lib/haptics';
+import {
+  approvePoolRequest,
+  cancelPoolSeatRequest,
+  closePool,
+  completePool,
+  createPool,
+  declinePoolRequest,
+  leavePool,
+  requestPoolSeat,
+  sendPoolMessage,
+  setPoolDailyStatus,
+  subscribeOpenPoolsWithDailyStatus,
+  subscribePoolMessages
+} from '../../src/firebase/pools';
+import { useIdentity } from '../../src/firebase/useIdentity';
 import {
   COMMUTE_DAYS,
   computeMonthlySplitInr,
@@ -37,7 +55,7 @@ import {
   type CommuteDay,
   type PoolVehicleMode,
   type TodayCommuteStatus
-} from '../src/domain/commutePool';
+} from '../../src/domain/commutePool';
 
 const HITEC = { lat: 17.4435, lng: 78.3772 };
 const DESTINATION = { lat: 17.2403, lng: 78.4294 };
@@ -63,14 +81,6 @@ interface CircleItem {
   name?: string;
   status?: string;
   membershipStatus?: string;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'HW';
-  const first = parts[0]?.charAt(0) ?? 'H';
-  const second = parts.length > 1 ? (parts[parts.length - 1]?.charAt(0) ?? '') : '';
-  return (first + second).toUpperCase();
 }
 
 function formatShortName(name: string): string {
@@ -126,6 +136,8 @@ function createIdempotencyKey(): string {
 export default function RideShareScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const identity = useIdentity();
 
   const [activeTab, setActiveTab] = useState<SegmentTab>(() => {
@@ -138,14 +150,20 @@ export default function RideShareScreen() {
   const [loadingPools, setLoadingPools] = useState(true);
   const [filterMode, setFilterMode] = useState<'all' | PoolVehicleMode>('all');
   const [corridorQuery, setCorridorQuery] = useState('');
-  const [showCorridorSearch, setShowCorridorSearch] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [todayByPool, setTodayByPool] = useState<Record<string, TodayCommuteStatus>>({});
   const [poolStatus, setPoolStatus] = useState('');
   const [poolStatusOk, setPoolStatusOk] = useState(false);
   const [joiningPoolId, setJoiningPoolId] = useState<string | null>(null);
+  const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
+  const [chatPool, setChatPool] = useState<Pool | null>(null);
+  const [poolMessages, setPoolMessages] = useState<PoolChatMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState('');
+  const [sendingChat, setSendingChat] = useState(false);
 
   // Host a Pool state (wired to createPool)
   const [vehicleMode, setVehicleMode] = useState<PoolVehicleMode>('carpool');
+  const [vehicleModel, setVehicleModel] = useState('White Swift');
   const [origin, setOrigin] = useState('Ayyappa Society, Madhapur');
   const [originLandmark, setOriginLandmark] = useState('Gate 3, Near Meridian Bakery');
   const [destination, setDestination] = useState('Mindspace IT Park');
@@ -197,6 +215,18 @@ export default function RideShareScreen() {
       }
     );
   }, [identity.uid]);
+
+  useEffect(() => {
+    if (!chatPool) {
+      setPoolMessages([]);
+      return;
+    }
+    return subscribePoolMessages(
+      chatPool.poolId,
+      (msgs) => setPoolMessages(msgs),
+      () => setPoolMessages([])
+    );
+  }, [chatPool]);
 
   const loadCircles = useCallback(async () => {
     setLoadingCircles(true);
@@ -294,9 +324,11 @@ export default function RideShareScreen() {
   const handleSelectVehicleMode = (mode: PoolVehicleMode) => {
     setVehicleMode(mode);
     if (mode === 'scooty_pool') {
+      setVehicleModel((prev) => (!prev || prev === 'White Swift' ? 'Activa 6G' : prev));
       setOpenSeats(1);
       setFareAmount(35);
     } else {
+      setVehicleModel((prev) => (!prev || prev === 'Activa 6G' ? 'White Swift' : prev));
       setOpenSeats(2);
       setFareAmount(60);
     }
@@ -339,6 +371,7 @@ export default function RideShareScreen() {
 
     const encodedNote = encodeCommutePoolNote({
       vehicleMode,
+      vehicleModel,
       logoutWindow: activeShift.id,
       activeDays,
       fareShareInr: fareAmount,
@@ -365,7 +398,15 @@ export default function RideShareScreen() {
     setBusyHost(true);
     setPoolStatus('');
     try {
-      await createPool({ uid: identity.uid, displayName: identity.displayName }, parsed.data);
+      await createPool(
+        {
+          uid: identity.uid,
+          displayName: identity.displayName,
+          photoURL: identity.photoURL
+        },
+        parsed.data
+      );
+      hapticSuccess();
       setEditingRoute(false);
       setPoolStatusOk(true);
       setPoolStatus('Commute pool published to Firestore.');
@@ -387,10 +428,11 @@ export default function RideShareScreen() {
     openSeats,
     origin,
     originLandmark,
-    vehicleMode
+    vehicleMode,
+    vehicleModel
   ]);
 
-  const onJoin = useCallback(
+  const onRequestSeat = useCallback(
     async (pool: Pool) => {
       if (!identity.ready) {
         setPoolStatusOk(false);
@@ -400,18 +442,119 @@ export default function RideShareScreen() {
       setJoiningPoolId(pool.poolId);
       setPoolStatus('');
       try {
-        await joinPool(pool.poolId, { uid: identity.uid, displayName: identity.displayName });
+        await requestPoolSeat(pool.poolId, {
+          uid: identity.uid,
+          displayName: identity.displayName,
+          photoURL: identity.photoURL
+        });
+        hapticSuccess();
         setPoolStatusOk(true);
-        setPoolStatus(`Seat confirmed with ${formatShortName(pool.hostName)}.`);
+        setPoolStatus(`Seat request sent to ${formatShortName(pool.hostName)}.`);
       } catch (error) {
         setPoolStatusOk(false);
-        setPoolStatus(error instanceof Error ? error.message : 'Could not join the pool.');
+        setPoolStatus(error instanceof Error ? error.message : 'Could not request a seat.');
       } finally {
         setJoiningPoolId(null);
       }
     },
     [identity]
   );
+
+  const onWithdrawRequest = useCallback(
+    async (pool: Pool) => {
+      if (!identity.uid) return;
+      const key = `withdraw-${pool.poolId}`;
+      setBusyActionKey(key);
+      try {
+        await cancelPoolSeatRequest(pool.poolId, identity.uid);
+        hapticLight();
+        setPoolStatusOk(true);
+        setPoolStatus('Seat request withdrawn.');
+      } catch (error) {
+        setPoolStatusOk(false);
+        setPoolStatus(error instanceof Error ? error.message : 'Could not withdraw request.');
+      } finally {
+        setBusyActionKey(null);
+      }
+    },
+    [identity.uid]
+  );
+
+  const onHostDecision = useCallback(
+    async (poolId: string, requesterUid: string, approve: boolean) => {
+      if (!identity.uid) return;
+      const key = `${approve ? 'approve' : 'decline'}-${poolId}-${requesterUid}`;
+      setBusyActionKey(key);
+      setPoolStatus('');
+      try {
+        if (approve) {
+          await approvePoolRequest(poolId, identity.uid, requesterUid);
+          hapticSuccess();
+          setPoolStatusOk(true);
+          setPoolStatus('Rider approved and added to pool.');
+        } else {
+          await declinePoolRequest(poolId, identity.uid, requesterUid);
+          hapticLight();
+          setPoolStatusOk(true);
+          setPoolStatus('Seat request declined.');
+        }
+      } catch (error) {
+        setPoolStatusOk(false);
+        setPoolStatus(error instanceof Error ? error.message : 'Could not update seat request.');
+      } finally {
+        setBusyActionKey(null);
+      }
+    },
+    [identity.uid]
+  );
+
+  const onLeaveOrManagePool = useCallback(
+    async (pool: Pool, action: 'leave' | 'close' | 'complete') => {
+      if (!identity.uid) return;
+      const key = `${action}-${pool.poolId}`;
+      setBusyActionKey(key);
+      setPoolStatus('');
+      try {
+        if (action === 'leave') {
+          await leavePool(pool.poolId, identity.uid);
+          setPoolStatus('You left the pool.');
+        } else if (action === 'close') {
+          await closePool(pool.poolId, identity.uid);
+          setPoolStatus('Pool closed.');
+        } else {
+          await completePool(pool.poolId, identity.uid);
+          setPoolStatus('Pool marked completed.');
+        }
+        hapticLight();
+        setPoolStatusOk(true);
+      } catch (error) {
+        setPoolStatusOk(false);
+        setPoolStatus(error instanceof Error ? error.message : 'Could not update pool.');
+      } finally {
+        setBusyActionKey(null);
+      }
+    },
+    [identity.uid]
+  );
+
+  const onSendPoolChat = useCallback(async () => {
+    if (!chatPool || !identity.ready || !chatDraft.trim() || sendingChat) return;
+    setSendingChat(true);
+    try {
+      await sendPoolMessage(
+        chatPool.poolId,
+        { uid: identity.uid, displayName: identity.displayName },
+        chatDraft
+      );
+      setChatDraft('');
+      hapticSelection();
+    } catch (error) {
+      setPoolStatusOk(false);
+      setPoolStatus(error instanceof Error ? error.message : 'Could not send message.');
+    } finally {
+      setSendingChat(false);
+    }
+  }, [chatDraft, chatPool, identity.displayName, identity.ready, identity.uid, sendingChat]);
 
   const visiblePools = useMemo(() => {
     const q = corridorQuery.trim().toLowerCase();
@@ -424,9 +567,6 @@ export default function RideShareScreen() {
     });
   }, [corridorQuery, filterMode, pools]);
 
-  const avatarLetter = identity.ready
-    ? identity.displayName.trim().charAt(0).toUpperCase() || 'H'
-    : '';
   const hostDisplayName = identity.ready ? formatShortName(identity.displayName) : 'Verified Host';
 
   return (
@@ -437,99 +577,72 @@ export default function RideShareScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Sanctuary Presence Bar */}
+        {/* Compact Header (matches Home Bento restraint) */}
         <View style={styles.topRow}>
           <View style={styles.topCopy}>
-            <View style={styles.presenceRow}>
-              <Text style={styles.presenceLabel}>SANCTUARY PRESENCE</Text>
+            <Text accessibilityRole="header" style={styles.screenTitle}>
+              Pools
+            </Text>
+            <View style={styles.headerSubRow}>
               <View style={styles.presenceDot} />
-            </View>
-            <View style={styles.headerTitleRow}>
-              <Text style={styles.screenTitle}>Pools</Text>
-              <View style={styles.verifiedChip}>
-                <ShieldCheck size={11} color={theme.color.safe} />
-                <Text style={styles.verifiedChipText}>Verified</Text>
-              </View>
+              <Text style={styles.headerSubText}>Verified Office Transit · HITEC City</Text>
             </View>
           </View>
 
-          <SpringPressable
-            onPress={() => router.push('/profile')}
-            accessibilityRole="button"
-            accessibilityLabel="Open profile"
-            style={styles.avatarBtn}
-          >
-            {avatarLetter ? (
-              <Text style={styles.avatarLetter}>{avatarLetter}</Text>
-            ) : (
-              <UserRound size={17} color={theme.color.blush} />
-            )}
-          </SpringPressable>
-        </View>
-
-        {/* Editorial Header (matches Find a Pool HTML) */}
-        {activeTab === 'find' ? (
-          <View style={styles.editorialHeader}>
-            <View style={styles.editorialEyebrowRow}>
-              <View style={styles.amberMiniDot} />
-              <Text style={styles.editorialEyebrow}>EXCLUSIVE VERIFIED TRANSIT</Text>
-            </View>
-            <Text accessibilityRole="header" style={styles.editorialTitle}>
-              Daily Commute Pool
-            </Text>
-            <Text style={styles.editorialSub}>
-              Quiet, trusted women-only office corridors curated for mindful daily travel.
-            </Text>
+          <View style={styles.headerActions}>
+            <SosShieldButton compact />
+            <SpringPressable
+              haptic="light"
+              onPress={() => router.push('/profile')}
+              accessibilityRole="button"
+              accessibilityLabel="Open profile"
+            >
+              <UserAvatar uri={identity.photoURL} name={identity.displayName} size={36} />
+            </SpringPressable>
           </View>
-        ) : null}
-
-        {/* Mode Switcher Pill (Find a Pool | Host a Pool | Circles) */}
-        <View style={styles.segmentBar} accessibilityRole="tablist">
-          <SpringPressable
-            onPress={() => setActiveTab('find')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'find' }}
-            style={[styles.segmentBtn, activeTab === 'find' && styles.segmentBtnActive]}
-          >
-            <Search
-              size={14}
-              color={activeTab === 'find' ? theme.color.textOnAccent : theme.color.muted}
-            />
-            <Text style={[styles.segmentText, activeTab === 'find' && styles.segmentTextActive]}>
-              Find a Pool
-            </Text>
-          </SpringPressable>
-
-          <SpringPressable
-            onPress={() => setActiveTab('host')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'host' }}
-            style={[styles.segmentBtn, activeTab === 'host' && styles.segmentBtnActive]}
-          >
-            <CarFront
-              size={14}
-              color={activeTab === 'host' ? theme.color.textOnAccent : theme.color.muted}
-            />
-            <Text style={[styles.segmentText, activeTab === 'host' && styles.segmentTextActive]}>
-              Host a Pool
-            </Text>
-          </SpringPressable>
-
-          <SpringPressable
-            onPress={() => setActiveTab('circles')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'circles' }}
-            style={[styles.segmentBtn, activeTab === 'circles' && styles.segmentBtnActive]}
-          >
-            <Building2
-              size={14}
-              color={activeTab === 'circles' ? theme.color.textOnAccent : theme.color.muted}
-            />
-            <Text style={[styles.segmentText, activeTab === 'circles' && styles.segmentTextActive]}>
-              Circles
-            </Text>
-          </SpringPressable>
         </View>
+
+        {/* Compact Mode Switcher (Find | Host | Circles) */}
+        <SlidingSegmentedControl
+          value={activeTab}
+          onChange={setActiveTab}
+          variant="solid"
+          height={46}
+          pill
+          style={styles.segmentTrack}
+          options={[
+            {
+              id: 'find',
+              label: 'Find',
+              renderIcon: (active) => (
+                <Search
+                  size={14}
+                  color={active ? theme.color.ctaText : theme.color.textSecondary}
+                />
+              )
+            },
+            {
+              id: 'host',
+              label: 'Host',
+              renderIcon: (active) => (
+                <CarFront
+                  size={14}
+                  color={active ? theme.color.ctaText : theme.color.textSecondary}
+                />
+              )
+            },
+            {
+              id: 'circles',
+              label: 'Circles',
+              renderIcon: (active) => (
+                <Building2
+                  size={14}
+                  color={active ? theme.color.ctaText : theme.color.textSecondary}
+                />
+              )
+            }
+          ]}
+        />
 
         {poolStatus && activeTab !== 'circles' ? (
           <View
@@ -543,142 +656,113 @@ export default function RideShareScreen() {
         ) : null}
 
         {/* ============================================================ */}
-        {/* TAB 1: FIND A POOL (Exact HTML Port + Live Firestore Pools)  */}
+        {/* TAB 1: FIND A POOL (Compact BlaBlaCar-Style Cards)           */}
         {/* ============================================================ */}
         {activeTab === 'find' ? (
           <>
-            {/* Compact Route Corridor Bar */}
-            <View style={styles.corridorCard}>
-              <View style={styles.routeRailRow}>
-                <View style={styles.railCol}>
-                  <View style={styles.ringAmber}>
-                    <View style={styles.dotOrigin} />
-                  </View>
-                  <View style={styles.railLine} />
-                  <View style={styles.ringSafe}>
-                    <View style={styles.dotDest} />
-                  </View>
-                </View>
-
-                <View style={styles.railTextCol}>
-                  <View>
-                    <Text style={styles.corridorMicroLabel}>ORIGIN</Text>
-                    <Text numberOfLines={1} style={styles.corridorStop}>
-                      {corridorQuery.trim() ? `Filter: ${corridorQuery.trim()}` : origin}
-                    </Text>
-                  </View>
-                  <View>
-                    <Text style={styles.corridorMicroLabel}>DESTINATION</Text>
-                    <Text numberOfLines={1} style={styles.corridorStop}>
-                      {destination}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.corridorFooterRow}>
-                <SpringPressable
-                  onPress={() => setShowCorridorSearch((v) => !v)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Filter commute corridor"
-                  style={styles.windowSummaryPill}
-                >
-                  <Clock3 size={13} color={theme.color.primary} />
-                  <Text style={styles.windowSummaryText}>
-                    {activeShift.id} • {activeDays.length === 5 ? 'Mon–Fri' : activeDays.join(', ')}
-                  </Text>
-                  <SlidersHorizontal size={12} color={theme.color.muted} />
-                </SpringPressable>
-                <Text style={styles.corridorBadgeText}>3.8 KM CORRIDOR</Text>
-              </View>
-
-              {showCorridorSearch ? (
-                <View style={styles.corridorSearchArea}>
-                  <View style={styles.searchInputWrap}>
-                    <Search size={15} color={theme.color.primary} />
-                    <TextInput
-                      value={corridorQuery}
-                      onChangeText={setCorridorQuery}
-                      placeholder="Filter by Madhapur, Mindspace, Gachibowli..."
-                      placeholderTextColor={theme.color.muted}
-                      accessibilityLabel="Filter pools by corridor"
-                      style={styles.searchInput}
-                    />
-                  </View>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.quickFilterRow}
-                  >
-                    {CORRIDOR_FILTERS.map((label) => {
-                      const val = label === 'All' ? '' : label;
-                      const active = corridorQuery.toLowerCase() === val.toLowerCase();
-                      return (
-                        <SpringPressable
-                          key={label}
-                          onPress={() => setCorridorQuery(val)}
-                          accessibilityRole="button"
-                          style={[styles.quickFilterChip, active && styles.quickFilterChipActive]}
-                        >
-                          <Text
-                            style={[
-                              styles.quickFilterText,
-                              active && styles.quickFilterTextActive
-                            ]}
-                          >
-                            {label}
-                          </Text>
-                        </SpringPressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-              ) : null}
-            </View>
-
-            {/* Vehicle Filter Pills */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.vehicleFilterRow}
-            >
-              {(
-                [
-                  { id: 'all', label: 'All Pools' },
-                  { id: 'carpool', label: 'Carpool (4W)' },
-                  { id: 'scooty_pool', label: 'Scooty-pool (2W)' }
-                ] as const
-              ).map((chip) => {
-                const active = filterMode === chip.id;
-                return (
+            {/* Compact Search + Vehicle Icon Filter Strip */}
+            <View style={styles.findControls}>
+              <View style={styles.searchInputWrap}>
+                <Search size={15} color={theme.color.muted} />
+                <TextInput
+                  value={corridorQuery}
+                  onChangeText={setCorridorQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  placeholder="Search Mindspace, Gachibowli, Madhapur..."
+                  placeholderTextColor={theme.color.muted}
+                  accessibilityLabel="Filter pools by corridor"
+                  style={styles.searchInput}
+                />
+                {corridorQuery.length > 0 ? (
                   <SpringPressable
-                    key={chip.id}
-                    onPress={() => setFilterMode(chip.id)}
+                    haptic="selection"
+                    onPress={() => setCorridorQuery('')}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    style={[styles.vehicleFilterPill, active && styles.vehicleFilterPillActive]}
+                    accessibilityLabel="Clear search"
                   >
-                    <Text
-                      style={[styles.vehicleFilterText, active && styles.vehicleFilterTextActive]}
-                    >
-                      {chip.label}
-                    </Text>
+                    <Text style={styles.clearSearchText}>Clear</Text>
                   </SpringPressable>
-                );
-              })}
-            </ScrollView>
+                ) : null}
+              </View>
 
-            {/* Matched Pools Nearby Header */}
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Matched Pools Nearby</Text>
-              <View style={styles.availablePill}>
-                <Text style={styles.availablePillText}>
-                  {loadingPools ? 'Syncing' : `${visiblePools.length} available`}
+              {searchFocused || corridorQuery.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.quickFilterRow}
+                >
+                  {CORRIDOR_FILTERS.map((label) => {
+                    const val = label === 'All' ? '' : label;
+                    const active = corridorQuery.toLowerCase() === val.toLowerCase();
+                    return (
+                      <SpringPressable
+                        key={label}
+                        haptic="selection"
+                        onPress={() => setCorridorQuery(val)}
+                        accessibilityRole="button"
+                        style={[styles.quickFilterChip, active && styles.quickFilterChipActive]}
+                      >
+                        <Text
+                          style={[
+                            styles.quickFilterText,
+                            active && styles.quickFilterTextActive
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </SpringPressable>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+
+              <View style={styles.filterCountRow}>
+                <View style={styles.vehicleFilterChips}>
+                  {(
+                    [
+                      { id: 'all', label: 'All', Icon: null },
+                      { id: 'carpool', label: 'Car', Icon: CarFront },
+                      { id: 'scooty_pool', label: 'Scooty', Icon: Bike }
+                    ] as const
+                  ).map((chip) => {
+                    const active = filterMode === chip.id;
+                    const Icon = chip.Icon;
+                    return (
+                      <SpringPressable
+                        key={chip.id}
+                        haptic="selection"
+                        onPress={() => setFilterMode(chip.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={[styles.vehicleFilterPill, active && styles.vehicleFilterPillActive]}
+                      >
+                        {Icon ? (
+                          <Icon
+                            size={14}
+                            color={active ? theme.color.primary : theme.color.textSecondary}
+                          />
+                        ) : null}
+                        <Text
+                          style={[
+                            styles.vehicleFilterText,
+                            active && styles.vehicleFilterTextActive
+                          ]}
+                        >
+                          {chip.label}
+                        </Text>
+                      </SpringPressable>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.availableCountText}>
+                  {loadingPools ? 'Syncing' : `${visiblePools.length} open`}
                 </Text>
               </View>
             </View>
 
-            {/* Live Firestore Pool Cards */}
+            {/* Live Firestore BlaBlaCar-Style Pool Cards */}
             <View style={styles.poolsList}>
               {loadingPools ? (
                 <>
@@ -706,154 +790,274 @@ export default function RideShareScreen() {
                   const meta = parseCommutePoolMeta(pool);
                   const isHost = Boolean(identity.uid && pool.hostUid === identity.uid);
                   const alreadyJoined = isHost || isPoolMember(pool.members, identity.uid);
+                  const pendingList = pool.pendingRequests ?? [];
+                  const hasPendingRequest = Boolean(
+                    identity.uid && pendingList.some((req) => req.uid === identity.uid)
+                  );
                   const seatsLeft = Math.max(0, pool.seatsTotal - pool.members.length);
                   const isFull = seatsLeft === 0;
                   const todayStatus = todayByPool[pool.poolId] ?? 'riding';
                   const daysLabel =
-                    meta.activeDays.length === 5 ? 'Mon–Fri' : meta.activeDays.join(', ');
+                    meta.activeDays.length === 5 ? 'Mon–Fri' : meta.activeDays.join(' · ');
+                  const activeOpt =
+                    TODAY_STATUS_OPTIONS.find((opt) => opt.id === todayStatus) ??
+                    TODAY_STATUS_OPTIONS[0]!;
+                  const nextTodayStatus = (() => {
+                    const idx = TODAY_STATUS_OPTIONS.findIndex((o) => o.id === todayStatus);
+                    return TODAY_STATUS_OPTIONS[(idx + 1) % TODAY_STATUS_OPTIONS.length]!;
+                  })();
 
                   return (
                     <FadeIn key={pool.poolId} delay={index * 35}>
                       <View style={styles.matchCard}>
-                        {/* Host Identity Row */}
-                        <View style={styles.hostRow}>
-                          <View style={styles.hostAvatarWrap}>
-                            <View style={styles.hostAvatar}>
-                              <Text style={styles.hostAvatarText}>{getInitials(pool.hostName)}</Text>
-                            </View>
-                            <View style={styles.avatarVerifiedBadge}>
-                              <CheckCircle2 size={12} color={theme.color.safe} />
-                            </View>
-                          </View>
-
-                          <View style={styles.hostCopy}>
-                            <View style={styles.hostNameRow}>
-                              <Text numberOfLines={1} style={styles.hostName}>
-                                {formatShortName(pool.hostName)}
-                              </Text>
+                        {/* 1. BlaBlaCar Top Row: Time + Route Timeline + Price Anchor */}
+                        <View style={styles.cardTopGrid}>
+                          <View style={styles.cardRouteCol}>
+                            <View style={styles.timeBadgeRow}>
+                              <Text style={styles.departureClock}>{meta.logoutWindow}</Text>
                               <View style={styles.corridorTagPill}>
                                 <Text numberOfLines={1} style={styles.corridorTagText}>
                                   {daysLabel}
                                 </Text>
                               </View>
                             </View>
-                            <Text numberOfLines={1} style={styles.hostCorridor}>
-                              {pool.origin} → {pool.destination}
+
+                            <View style={styles.miniTimeline}>
+                              <View style={styles.miniStopRow}>
+                                <View style={styles.miniDotOrigin} />
+                                <Text numberOfLines={1} style={styles.miniStopText}>
+                                  {pool.origin}
+                                </Text>
+                              </View>
+                              <View style={styles.miniConnector} />
+                              <View style={styles.miniStopRow}>
+                                <View style={styles.miniDotDest} />
+                                <Text numberOfLines={1} style={styles.miniStopText}>
+                                  {pool.destination}
+                                </Text>
+                              </View>
+                            </View>
+                          </View>
+
+                          <View style={styles.cardPriceCol}>
+                            <Text style={styles.priceValue}>₹{pool.fareShareInr}</Text>
+                            <Text style={styles.priceUnit}>per seat</Text>
+                          </View>
+                        </View>
+
+                        {/* 2. Host Avatar + Vehicle Model + Visual Seat Dots */}
+                        <View style={styles.driverStrip}>
+                          <View style={styles.driverLeft}>
+                            <View style={styles.hostAvatarWrap}>
+                              <UserAvatar
+                                uri={pool.hostPhotoURL}
+                                name={pool.hostName}
+                                size={32}
+                              />
+                              <View style={styles.avatarVerifiedBadge}>
+                                <CheckCircle2 size={10} color={theme.color.safe} />
+                              </View>
+                            </View>
+                            <View style={styles.driverMeta}>
+                              <Text numberOfLines={1} style={styles.hostName}>
+                                {formatShortName(pool.hostName)}
+                              </Text>
+                              <View style={styles.vehicleMiniTag}>
+                                {meta.vehicleMode === 'scooty_pool' ? (
+                                  <Bike size={12} color={theme.color.primary} />
+                                ) : (
+                                  <CarFront size={12} color={theme.color.primary} />
+                                )}
+                                <Text numberOfLines={1} style={styles.vehicleMiniText}>
+                                  {meta.vehicleModel}
+                                </Text>
+                              </View>
+                            </View>
+                          </View>
+
+                          {/* Visual Seat Capacity Dots */}
+                          <View style={styles.seatsVisualWrap}>
+                            <View style={styles.seatDotsRow}>
+                              {Array.from({ length: pool.seatsTotal }).map((_, seatIdx) => {
+                                const taken = seatIdx < pool.members.length;
+                                return (
+                                  <View
+                                    key={seatIdx}
+                                    style={[
+                                      styles.seatDot,
+                                      taken ? styles.seatDotTaken : styles.seatDotOpen
+                                    ]}
+                                  />
+                                );
+                              })}
+                            </View>
+                            <Text
+                              style={[
+                                styles.seatsStatusLabel,
+                                isFull && styles.seatsStatusFull
+                              ]}
+                            >
+                              {isFull ? 'Full' : `${seatsLeft} left`}
                             </Text>
                           </View>
                         </View>
 
-                        {/* Inset Vehicle + Shift Window + Seats Bar */}
-                        <View style={styles.vehicleInsetBar}>
-                          <View style={styles.vehicleInsetLeft}>
-                            {meta.vehicleMode === 'scooty_pool' ? (
-                              <Bike size={16} color={theme.color.blush} />
-                            ) : (
-                              <CarFront size={16} color={theme.color.blush} />
-                            )}
-                            <Text numberOfLines={1} style={styles.vehicleLabel}>
-                              {meta.vehicleMode === 'scooty_pool'
-                                ? 'Scooty-pool (2W)'
-                                : 'Carpool (4W)'}
+                        {/* Host Pending Seat Requests Queue */}
+                        {isHost && pendingList.length > 0 ? (
+                          <View style={styles.pendingBox}>
+                            <Text style={styles.pendingBoxLabel}>
+                              SEAT REQUESTS ({pendingList.length})
                             </Text>
+                            {pendingList.map((req) => (
+                              <View key={req.uid} style={styles.pendingItem}>
+                                <UserAvatar uri={req.photoURL} name={req.displayName} size={28} />
+                                <View style={styles.pendingItemCopy}>
+                                  <Text numberOfLines={1} style={styles.pendingItemName}>
+                                    {formatShortName(req.displayName)}
+                                  </Text>
+                                  <Text style={styles.pendingItemSub}>Verified commuter</Text>
+                                </View>
+                                <SpringPressable
+                                  haptic="light"
+                                  disabled={busyActionKey === `decline-${pool.poolId}-${req.uid}`}
+                                  onPress={() => void onHostDecision(pool.poolId, req.uid, false)}
+                                  accessibilityRole="button"
+                                  style={styles.declineSmallBtn}
+                                >
+                                  <Text style={styles.declineSmallText}>Decline</Text>
+                                </SpringPressable>
+                                <SpringPressable
+                                  haptic="light"
+                                  disabled={busyActionKey === `approve-${pool.poolId}-${req.uid}`}
+                                  onPress={() => void onHostDecision(pool.poolId, req.uid, true)}
+                                  accessibilityRole="button"
+                                  style={styles.approveSmallBtn}
+                                >
+                                  <Text style={styles.approveSmallText}>Approve</Text>
+                                </SpringPressable>
+                              </View>
+                            ))}
                           </View>
-
-                          <View style={styles.vehicleInsetRight}>
-                            <Text style={styles.shiftTimeText}>{meta.logoutWindow}</Text>
-                            <Text style={styles.seatsLeftText}>
-                              • {seatsLeft} {seatsLeft === 1 ? 'seat' : 'seats'} left
-                            </Text>
-                          </View>
-                        </View>
-
-                        {meta.noteText ? (
-                          <Text numberOfLines={2} style={styles.poolNoteText}>
-                            {meta.noteText}
-                          </Text>
                         ) : null}
 
-                        {/* Daily Commute Coordination (for active members/hosts) */}
-                        {alreadyJoined ? (
-                          <View style={styles.todayRow}>
-                            <Text style={styles.todayLabel}>Today:</Text>
-                            {TODAY_STATUS_OPTIONS.map((opt) => {
-                              const active = todayStatus === opt.id;
-                              return (
-                                <SpringPressable
-                                  key={opt.id}
-                                  onPress={() => {
-                                    setTodayByPool((prev) => ({ ...prev, [pool.poolId]: opt.id }));
-                                    if (identity.uid) {
-                                      void setPoolDailyStatus(pool.poolId, identity.uid, opt.id).catch(
-                                        (err: unknown) => {
-                                          setPoolStatusOk(false);
-                                          setPoolStatus(
-                                            err instanceof Error ? err.message : 'Could not sync status.'
-                                          );
-                                        }
+                        {/* 3. Compact Action Footer */}
+                        <View style={styles.cardFooterRow}>
+                          {alreadyJoined ? (
+                            <>
+                              <SpringPressable
+                                haptic="selection"
+                                onPress={() => {
+                                  setTodayByPool((prev) => ({
+                                    ...prev,
+                                    [pool.poolId]: nextTodayStatus.id
+                                  }));
+                                  if (identity.uid) {
+                                    void setPoolDailyStatus(
+                                      pool.poolId,
+                                      identity.uid,
+                                      nextTodayStatus.id
+                                    ).catch((err: unknown) => {
+                                      setPoolStatusOk(false);
+                                      setPoolStatus(
+                                        err instanceof Error ? err.message : 'Could not sync status.'
                                       );
-                                    }
-                                  }}
+                                    });
+                                  }
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Today status: ${activeOpt.label}. Tap to cycle`}
+                                style={[
+                                  styles.cycleStatusPill,
+                                  todayStatus === 'riding' && styles.cycleStatusRiding
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.cycleStatusText,
+                                    todayStatus === 'riding' && styles.cycleStatusTextRiding
+                                  ]}
+                                >
+                                  Today: {activeOpt.label}
+                                </Text>
+                              </SpringPressable>
+
+                              <View style={styles.joinedActionsRow}>
+                                <SpringPressable
+                                  haptic="light"
+                                  onPress={() => setChatPool(pool)}
                                   accessibilityRole="button"
-                                  style={[styles.todayChip, active && styles.todayChipActive]}
+                                  style={styles.poolChatBtn}
+                                >
+                                  <MessageCircle size={14} color={theme.color.primary} />
+                                  <Text style={styles.poolChatBtnText}>Chat</Text>
+                                </SpringPressable>
+                                {isHost ? (
+                                  <SpringPressable
+                                    haptic="light"
+                                    disabled={busyActionKey === `complete-${pool.poolId}`}
+                                    onPress={() => void onLeaveOrManagePool(pool, 'complete')}
+                                    accessibilityRole="button"
+                                    style={styles.joinedPill}
+                                  >
+                                    <CheckCircle2 size={13} color={theme.color.safe} />
+                                    <Text style={styles.joinedPillText}>Complete</Text>
+                                  </SpringPressable>
+                                ) : (
+                                  <SpringPressable
+                                    haptic="light"
+                                    disabled={busyActionKey === `leave-${pool.poolId}`}
+                                    onPress={() => void onLeaveOrManagePool(pool, 'leave')}
+                                    accessibilityRole="button"
+                                    style={styles.withdrawBtn}
+                                  >
+                                    <Text style={styles.withdrawBtnText}>Leave</Text>
+                                  </SpringPressable>
+                                )}
+                              </View>
+                            </>
+                          ) : (
+                            <>
+                              <Text numberOfLines={1} style={styles.landmarkHint}>
+                                {meta.noteText || 'Verified corridor pickup'}
+                              </Text>
+
+                              {hasPendingRequest ? (
+                                <SpringPressable
+                                  haptic="light"
+                                  disabled={busyActionKey === `withdraw-${pool.poolId}`}
+                                  onPress={() => void onWithdrawRequest(pool)}
+                                  accessibilityRole="button"
+                                  style={styles.withdrawBtn}
+                                >
+                                  <Text style={styles.withdrawBtnText}>Pending · Withdraw</Text>
+                                </SpringPressable>
+                              ) : (
+                                <SpringPressable
+                                  haptic="light"
+                                  onPress={() => void onRequestSeat(pool)}
+                                  disabled={isFull || joiningPoolId === pool.poolId}
+                                  accessibilityRole="button"
+                                  style={({ pressed }) => [
+                                    styles.requestSeatBtn,
+                                    isFull && styles.requestSeatBtnDisabled,
+                                    pressed && !isFull && styles.pressed
+                                  ]}
                                 >
                                   <Text
                                     style={[
-                                      styles.todayChipText,
-                                      active && styles.todayChipTextActive
+                                      styles.requestSeatText,
+                                      isFull && styles.requestSeatTextDisabled
                                     ]}
                                   >
-                                    {opt.label}
+                                    {isFull
+                                      ? 'Pool Full'
+                                      : joiningPoolId === pool.poolId
+                                        ? 'Requesting...'
+                                        : 'Request Seat'}
                                   </Text>
                                 </SpringPressable>
-                              );
-                            })}
-                          </View>
-                        ) : null}
-
-                        {/* Divided Price + Live Request Seat Action */}
-                        <View style={styles.cardFooterRow}>
-                          <View>
-                            <View style={styles.priceLine}>
-                              <Text style={styles.priceValue}>₹{pool.fareShareInr}</Text>
-                              <Text style={styles.priceUnit}>/ ride</Text>
-                            </View>
-                            <Text style={styles.monthlySub}>
-                              Est. ₹{meta.monthlyEstimateInr.toLocaleString('en-IN')}/month
-                            </Text>
-                          </View>
-
-                          {alreadyJoined ? (
-                            <View style={styles.joinedPill}>
-                              <CheckCircle2 size={14} color={theme.color.safe} />
-                              <Text style={styles.joinedPillText}>
-                                {isHost ? 'Hosting' : 'Joined'}
-                              </Text>
-                            </View>
-                          ) : (
-                            <SpringPressable
-                              onPress={() => void onJoin(pool)}
-                              disabled={isFull || joiningPoolId === pool.poolId}
-                              accessibilityRole="button"
-                              style={({ pressed }) => [
-                                styles.requestSeatBtn,
-                                isFull && styles.requestSeatBtnDisabled,
-                                pressed && !isFull && styles.pressed
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.requestSeatText,
-                                  isFull && styles.requestSeatTextDisabled
-                                ]}
-                              >
-                                {isFull
-                                  ? 'Pool Full'
-                                  : joiningPoolId === pool.poolId
-                                    ? 'Confirming...'
-                                    : 'Request Seat'}
-                              </Text>
-                            </SpringPressable>
+                              )}
+                            </>
                           )}
                         </View>
                       </View>
@@ -1027,7 +1231,7 @@ export default function RideShareScreen() {
                       )}
                     </View>
                     <View>
-                      <Text style={styles.vehicleCardTitle}>Carpool (4W)</Text>
+                      <Text style={styles.vehicleCardTitle}>Car</Text>
                       <Text style={styles.vehicleCardSub}>Up to 3 open seats</Text>
                     </View>
                     <View style={styles.vehicleSpecTag}>
@@ -1069,7 +1273,7 @@ export default function RideShareScreen() {
                       )}
                     </View>
                     <View>
-                      <Text style={styles.vehicleCardTitle}>Scooty-pool (2W)</Text>
+                      <Text style={styles.vehicleCardTitle}>Scooty</Text>
                       <Text style={styles.vehicleCardSub}>Quick corridor zip</Text>
                     </View>
                     <View style={styles.vehicleSpecTag}>
@@ -1077,6 +1281,16 @@ export default function RideShareScreen() {
                     </View>
                   </SpringPressable>
                 </View>
+
+                <TextInput
+                  value={vehicleModel}
+                  onChangeText={setVehicleModel}
+                  maxLength={32}
+                  placeholder={vehicleMode === 'scooty_pool' ? 'Scooty model (e.g. Activa 6G)' : 'Car model (e.g. White Swift)'}
+                  placeholderTextColor={theme.color.muted}
+                  accessibilityLabel="Vehicle model"
+                  style={styles.vehicleModelInput}
+                />
               </View>
 
               <View style={styles.glassCard}>
@@ -1246,9 +1460,11 @@ export default function RideShareScreen() {
 
               <View style={styles.credentialCard}>
                 <View style={styles.credentialLeft}>
-                  <View style={styles.credentialAvatar}>
-                    <Text style={styles.hostAvatarText}>{avatarLetter || 'H'}</Text>
-                  </View>
+                  <UserAvatar
+                    uri={identity.photoURL}
+                    name={identity.displayName}
+                    size={38}
+                  />
                   <View>
                     <Text style={styles.credentialName}>{hostDisplayName}</Text>
                     <Text style={styles.credentialSub}>Hyderabad Corridor Host</Text>
@@ -1405,12 +1621,76 @@ export default function RideShareScreen() {
           </View>
         ) : null}
       </ScrollView>
-      <StickyBottomNavigation />
+
+      {/* Co-Rider Pool Group Chat Sheet */}
+      <AppleBottomSheet visible={Boolean(chatPool)} onClose={() => setChatPool(null)}>
+        <View style={styles.poolChatHeader}>
+          <Text style={styles.poolChatTitle}>
+            {chatPool ? `${chatPool.origin} → ${chatPool.destination}` : 'Pool Chat'}
+          </Text>
+          <Text style={styles.poolChatSub}>
+            Co-riders coordination · {chatPool?.members.length ?? 0} verified members
+          </Text>
+        </View>
+
+        <ScrollView style={styles.poolChatThread} showsVerticalScrollIndicator={false}>
+          {poolMessages.length === 0 ? (
+            <Text style={styles.poolChatEmpty}>
+              Coordinate pickup gate or departure updates with your verified pool members.
+            </Text>
+          ) : (
+            poolMessages.map((msg) => {
+              const mine = msg.senderUid === identity.uid;
+              return (
+                <View
+                  key={msg.messageId}
+                  style={[styles.chatBubble, mine ? styles.chatBubbleMine : styles.chatBubblePeer]}
+                >
+                  {!mine ? <Text style={styles.chatSender}>{msg.senderName}</Text> : null}
+                  <Text
+                    style={[
+                      styles.chatBody,
+                      mine ? styles.chatBodyMine : undefined
+                    ]}
+                  >
+                    {msg.body}
+                  </Text>
+                </View>
+              );
+            })
+          )}
+        </ScrollView>
+
+        <View style={styles.chatInputRow}>
+          <TextInput
+            value={chatDraft}
+            onChangeText={setChatDraft}
+            maxLength={300}
+            placeholder="Message pool co-riders..."
+            placeholderTextColor={theme.color.muted}
+            style={styles.chatInput}
+          />
+          <SpringPressable
+            haptic="light"
+            disabled={sendingChat || !chatDraft.trim()}
+            onPress={() => void onSendPoolChat()}
+            accessibilityRole="button"
+            accessibilityLabel="Send pool message"
+            style={[
+              styles.chatSendBtn,
+              (!chatDraft.trim() || sendingChat) && styles.chatSendBtnDisabled
+            ]}
+          >
+            <Send size={16} color={theme.color.textOnAccent} />
+          </SpringPressable>
+        </View>
+      </AppleBottomSheet>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.color.surface },
   scroll: { width: '100%' },
   content: {
@@ -1517,41 +1797,8 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontFamily: theme.font.regular
   },
-  segmentBar: {
-    flexDirection: 'row',
-    backgroundColor: theme.color.surfaceRaised,
-    borderRadius: theme.radius.pill,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    padding: 4,
-    gap: 4
-  },
-  segmentBtn: {
-    flex: 1,
-    minHeight: 40,
-    borderRadius: theme.radius.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 6
-  },
-  segmentBtnActive: {
-    backgroundColor: theme.color.primary,
-    shadowColor: theme.color.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
-    shadowRadius: 12,
-    elevation: 2
-  },
-  segmentText: {
-    color: theme.color.muted,
-    fontSize: 12,
-    fontFamily: theme.font.semibold
-  },
-  segmentTextActive: {
-    color: theme.color.textOnAccent,
-    fontFamily: theme.font.bold
+  segmentTrack: {
+    borderRadius: theme.radius.pill
   },
   statusBanner: {
     borderRadius: theme.radius.lg,
@@ -1577,9 +1824,9 @@ const styles = StyleSheet.create({
     gap: 14,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
+    shadowOpacity: theme.mode === 'light' ? 0.08 : 0,
     shadowRadius: 18,
-    elevation: 2
+    elevation: theme.mode === 'light' ? 2 : 0
   },
   routeRailRow: {
     flexDirection: 'row',
@@ -1677,11 +1924,13 @@ const styles = StyleSheet.create({
   },
   searchInputWrap: {
     height: 44,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.color.surfaceElevated,
+    borderRadius: 14,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     gap: 8
   },
   searchInput: {
@@ -1709,14 +1958,16 @@ const styles = StyleSheet.create({
   },
   vehicleFilterRow: { gap: 9 },
   vehicleFilterPill: {
-    minHeight: 38,
-    paddingHorizontal: 16,
+    minHeight: 36,
+    paddingHorizontal: 13,
     borderRadius: theme.radius.pill,
     backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
     borderColor: theme.color.border,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    gap: 6
   },
   vehicleFilterPillActive: {
     backgroundColor: theme.color.primarySoft,
@@ -1788,12 +2039,12 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 22,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.primary,
+    backgroundColor: theme.color.ctaBg,
     alignItems: 'center',
     justifyContent: 'center'
   },
   emptyCtaText: {
-    color: theme.color.textOnAccent,
+    color: theme.color.ctaText,
     fontSize: 13,
     fontFamily: theme.font.bold
   },
@@ -1806,9 +2057,9 @@ const styles = StyleSheet.create({
     gap: 14,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
+    shadowOpacity: theme.mode === 'light' ? 0.08 : 0,
     shadowRadius: 18,
-    elevation: 2
+    elevation: theme.mode === 'light' ? 2 : 0
   },
   hostRow: {
     flexDirection: 'row',
@@ -1989,11 +2240,11 @@ const styles = StyleSheet.create({
     backgroundColor: theme.color.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: theme.color.primary,
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
+    shadowOpacity: theme.mode === 'light' ? 0.14 : 0,
     shadowRadius: 10,
-    elevation: 5
+    elevation: theme.mode === 'light' ? 5 : 0
   },
   requestSeatBtnDisabled: {
     backgroundColor: theme.color.surfaceElevated,
@@ -2083,9 +2334,9 @@ const styles = StyleSheet.create({
     gap: 14,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.08,
+    shadowOpacity: theme.mode === 'light' ? 0.08 : 0,
     shadowRadius: 20,
-    elevation: 3
+    elevation: theme.mode === 'light' ? 3 : 0
   },
   cardHeaderLine: {
     flexDirection: 'row',
@@ -2529,11 +2780,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    shadowColor: theme.color.primary,
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
+    shadowOpacity: theme.mode === 'light' ? 0.08 : 0,
     shadowRadius: 16,
-    elevation: 3
+    elevation: theme.mode === 'light' ? 3 : 0
   },
   publishBtnText: {
     color: theme.color.textOnAccent,
@@ -2649,14 +2900,386 @@ const styles = StyleSheet.create({
     minHeight: 40,
     paddingHorizontal: 14,
     borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.primary,
+    backgroundColor: theme.color.ctaBg,
     alignItems: 'center',
     justifyContent: 'center'
   },
   smallCtaText: {
-    color: theme.color.textOnAccent,
+    color: theme.color.ctaText,
     fontSize: 12,
     fontFamily: theme.font.bold
   },
+  pendingBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceElevated,
+    padding: 12,
+    gap: 8
+  },
+  pendingBoxLabel: {
+    color: theme.color.primary,
+    fontSize: 10,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.7
+  },
+  pendingItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  pendingItemCopy: {
+    flex: 1
+  },
+  pendingItemName: {
+    color: theme.color.ink,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  pendingItemSub: {
+    color: theme.color.textSecondary,
+    fontSize: 11
+  },
+  declineSmallBtn: {
+    paddingHorizontal: 10,
+    height: 32,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  declineSmallText: {
+    color: theme.color.textSecondary,
+    fontSize: 11,
+    fontFamily: theme.font.semibold
+  },
+  approveSmallBtn: {
+    paddingHorizontal: 12,
+    height: 32,
+    borderRadius: 999,
+    backgroundColor: theme.color.safe,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  approveSmallText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontFamily: theme.font.bold
+  },
+  joinedActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  poolChatBtn: {
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceElevated,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5
+  },
+  poolChatBtnText: {
+    color: theme.color.primary,
+    fontSize: 12,
+    fontFamily: theme.font.bold
+  },
+  withdrawBtn: {
+    height: 38,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  withdrawBtnText: {
+    color: theme.color.textSecondary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  poolChatHeader: {
+    gap: 2
+  },
+  poolChatTitle: {
+    color: theme.color.ink,
+    fontSize: 16,
+    fontFamily: theme.font.bold
+  },
+  poolChatSub: {
+    color: theme.color.textSecondary,
+    fontSize: 12
+  },
+  poolChatThread: {
+    maxHeight: 220
+  },
+  poolChatEmpty: {
+    color: theme.color.textSecondary,
+    fontSize: 13,
+    lineHeight: 19,
+    paddingVertical: 14
+  },
+  chatBubble: {
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 8,
+    maxWidth: '84%'
+  },
+  chatBubbleMine: {
+    alignSelf: 'flex-end',
+    backgroundColor: theme.color.primary
+  },
+  chatBubblePeer: {
+    alignSelf: 'flex-start',
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border
+  },
+  chatSender: {
+    color: theme.color.primary,
+    fontSize: 10,
+    fontFamily: theme.font.bold,
+    marginBottom: 2
+  },
+  chatBody: {
+    color: theme.color.ink,
+    fontSize: 13,
+    lineHeight: 18
+  },
+  chatBodyMine: {
+    color: theme.color.textOnAccent
+  },
+  chatInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  chatInput: {
+    flex: 1,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    paddingHorizontal: 12,
+    color: theme.color.ink,
+    fontSize: 13
+  },
+  chatSendBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: theme.color.primary,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  chatSendBtnDisabled: {
+    opacity: 0.45
+  },
+  headerSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2
+  },
+  headerSubText: {
+    color: theme.color.textSecondary,
+    fontSize: 12
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  findControls: {
+    gap: 10
+  },
+  clearSearchText: {
+    color: theme.color.primary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  filterCountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  vehicleFilterChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7
+  },
+  availableCountText: {
+    color: theme.color.textSecondary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold,
+    fontVariant: ['tabular-nums']
+  },
+  cardTopGrid: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12
+  },
+  cardRouteCol: {
+    flex: 1,
+    gap: 8
+  },
+  timeBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  departureClock: {
+    color: theme.color.ink,
+    fontSize: 15,
+    fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.2
+  },
+  miniTimeline: {
+    gap: 2
+  },
+  miniStopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  miniDotOrigin: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: theme.color.ink
+  },
+  miniDotDest: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: theme.color.terracotta
+  },
+  miniConnector: {
+    width: 1.5,
+    height: 11,
+    backgroundColor: theme.color.borderDark,
+    marginLeft: 2.75
+  },
+  miniStopText: {
+    color: theme.color.ink,
+    fontSize: 13,
+    fontFamily: theme.font.semibold,
+    flex: 1
+  },
+  cardPriceCol: {
+    alignItems: 'flex-end'
+  },
+  driverStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    paddingBottom: 2,
+    borderTopWidth: 1,
+    borderTopColor: theme.color.borderSubtle,
+    gap: 10
+  },
+  driverLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    flex: 1
+  },
+  driverMeta: {
+    flex: 1,
+    gap: 2
+  },
+  vehicleMiniTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5
+  },
+  vehicleMiniText: {
+    color: theme.color.textSecondary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  seatsVisualWrap: {
+    alignItems: 'flex-end',
+    gap: 3
+  },
+  seatDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4
+  },
+  seatDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4
+  },
+  seatDotTaken: {
+    backgroundColor: theme.color.primary
+  },
+  seatDotOpen: {
+    borderWidth: 1.5,
+    borderColor: theme.color.safe,
+    backgroundColor: theme.color.safeSoft
+  },
+  seatsStatusLabel: {
+    color: theme.color.safe,
+    fontSize: 11,
+    fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums']
+  },
+  seatsStatusFull: {
+    color: theme.color.muted
+  },
+  cycleStatusPill: {
+    height: 34,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  cycleStatusRiding: {
+    borderColor: theme.color.safeBorder,
+    backgroundColor: theme.color.safeSoft
+  },
+  cycleStatusText: {
+    color: theme.color.textSecondary,
+    fontSize: 11,
+    fontFamily: theme.font.semibold
+  },
+  cycleStatusTextRiding: {
+    color: theme.color.safe,
+    fontFamily: theme.font.bold
+  },
+  landmarkHint: {
+    flex: 1,
+    color: theme.color.textSecondary,
+    fontSize: 12
+  },
+  vehicleModelInput: {
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    paddingHorizontal: 13,
+    color: theme.color.ink,
+    fontSize: 13,
+    marginTop: 4
+  },
   pressed: { opacity: 0.85 }
-});
+  });
+}

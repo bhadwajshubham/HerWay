@@ -2,7 +2,35 @@
 import * as SecureStore from 'expo-secure-store';
 
 const ACTIVE_RIDE_KEY = 'herway_active_ride_id';
+const ACTIVE_PIN_PREFIX = 'herway_active_pin_';
 let memoryRideId: string | null = null;
+const memoryPins = new Map<string, string>();
+
+export async function setActiveRidePin(rideId: string, pin: string): Promise<void> {
+  memoryPins.set(rideId, pin);
+  try {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(`${ACTIVE_PIN_PREFIX}${rideId}`, pin);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getActiveRidePin(rideId: string): string {
+  const cached = memoryPins.get(rideId);
+  if (cached) return cached;
+  try {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      const value = window.localStorage.getItem(`${ACTIVE_PIN_PREFIX}${rideId}`) ?? '';
+      if (value) memoryPins.set(rideId, value);
+      return value;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return '';
+}
 
 export async function setActiveRideId(rideId: string | null): Promise<void> {
   memoryRideId = rideId;

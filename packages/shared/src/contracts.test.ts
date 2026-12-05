@@ -1,5 +1,49 @@
 import { describe, expect, it } from 'vitest';
-import { ScheduledRideRequestSchema } from './contracts.js';
+import {
+  ConciergeRequestSchema,
+  ConciergeResponseSchema,
+  ScheduledRideRequestSchema
+} from './contracts.js';
+
+describe('concierge AI contracts', () => {
+  it('validates multilingual voice/text concierge requests and structured booking drafts', () => {
+    expect(
+      ConciergeRequestSchema.safeParse({
+        message: 'Mujhe HITEC City jaana hai Safe-Step ke saath',
+        preferredLanguage: 'hi',
+        pickupHint: 'Mindspace Gate 4'
+      }).success
+    ).toBe(true);
+
+    expect(
+      ConciergeRequestSchema.safeParse({
+        message: 'hi',
+        preferredLanguage: 'fr'
+      }).success
+    ).toBe(false);
+
+    expect(
+      ConciergeResponseSchema.safeParse({
+        provider: 'fallback',
+        model: 'gemini-2.5-flash',
+        detectedLanguage: 'te',
+        replyText: 'HITEC City ki ride Siddham ga undi.',
+        speechLocale: 'te-IN',
+        intent: 'book_ride',
+        bookingDraft: {
+          pickupLabel: 'Mindspace Gate 4',
+          destinationLabel: 'HITEC City, Hyderabad',
+          destinationLat: 17.4435,
+          destinationLng: 78.3772,
+          rideOption: 'calm',
+          safeStepWait: true,
+          privacyDrop: true,
+          vibePreset: 'quiet'
+        }
+      }).success
+    ).toBe(true);
+  });
+});
 
 describe('scheduled ride request contract', () => {
   const valid = {

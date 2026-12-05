@@ -3,6 +3,7 @@ import {
   RideRequestCreateSchema,
   CaptainApprovalClaimsSchema,
   canTransitionRideStatus,
+  hashRideStartPin,
   nextRideStatus,
   rideStateToStatus
 } from './rides.js';
@@ -37,6 +38,22 @@ describe('ride request contract', () => {
     expect(RideRequestCreateSchema.safeParse({ ...validRide, womenOnly: false }).success).toBe(
       false
     );
+  });
+
+  it('accepts Safe-Step, privacyDrop, cabin vibe, and family notify fields', () => {
+    const parsed = RideRequestCreateSchema.safeParse({
+      ...validRide,
+      safeStepWait: true,
+      privacyDrop: true,
+      vibePreset: 'quiet',
+      notifyFamily: true
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.safeStepWait).toBe(true);
+      expect(parsed.data.vibePreset).toBe('quiet');
+      expect(parsed.data.notifyFamily).toBe(true);
+    }
   });
 
   it('rejects out-of-range coordinates and seat counts', () => {
@@ -89,5 +106,14 @@ describe('ride status machine', () => {
     expect(rideStateToStatus('DRIVER_ACCEPTED')).toBe('DRIVER_ACCEPTED');
     expect(rideStateToStatus('MATCH_PROPOSED')).toBeNull();
     expect(rideStateToStatus('IDLE')).toBeNull();
+  });
+
+  it('produces deterministic SHA-256 hex hashes for ride Start PINs', () => {
+    const h1 = hashRideStartPin('ride-123', '4829');
+    const h2 = hashRideStartPin('ride-123', '4829');
+    const h3 = hashRideStartPin('ride-123', '4828');
+    expect(h1).toHaveLength(64);
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
   });
 });

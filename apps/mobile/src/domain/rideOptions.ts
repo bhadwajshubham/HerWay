@@ -1,4 +1,4 @@
-import { GeoPointSchema } from '@herway/shared';
+﻿import { GeoPointSchema } from '@herway/shared';
 import type { GeoPoint } from '@herway/shared';
 
 export type RideOption = {

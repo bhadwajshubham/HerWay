@@ -1,22 +1,29 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
+  type TextStyle
 } from 'react-native';
 import { Building2, Send, ShieldCheck } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { CircleCreateRequestSchema } from '@herway/shared';
-import { readFirebaseIdToken } from '../src/auth/session';
+import { getFreshFirebaseIdToken } from '../src/auth/firebaseClient';
 import { getApiUrl } from '../src/config/apiUrl';
-import { theme } from '../src/theme';
+import { useTheme } from '../src/context/ThemeContext';
+import type { AppTheme } from '../src/theme';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
+
+const WEB_INPUT_RESET: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
 
 function idempotencyKey(): string {
   return `circle-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
@@ -24,6 +31,8 @@ function idempotencyKey(): string {
 
 export default function WorkCircleInviteScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [name, setName] = useState('');
   const [domain, setDomain] = useState('');
   const [status, setStatus] = useState('');
@@ -39,7 +48,7 @@ export default function WorkCircleInviteScreen() {
     setSubmitting(true);
     setStatus('');
     try {
-      const token = await readFirebaseIdToken();
+      const token = await getFreshFirebaseIdToken();
       if (!token) {
         setStatus('Sign in before requesting organization access.');
         return;
@@ -103,7 +112,7 @@ export default function WorkCircleInviteScreen() {
           placeholderTextColor={theme.color.muted}
           accessibilityLabel="Organization name"
           maxLength={120}
-          style={styles.input}
+          style={[styles.input, WEB_INPUT_RESET]}
         />
 
         <Text style={[styles.fieldLabel, styles.nextFieldLabel]}>ORGANIZATION EMAIL DOMAIN</Text>
@@ -119,7 +128,7 @@ export default function WorkCircleInviteScreen() {
           autoCapitalize="none"
           keyboardType="email-address"
           maxLength={254}
-          style={styles.input}
+          style={[styles.input, WEB_INPUT_RESET]}
         />
 
         <View style={styles.infoCard}>
@@ -156,12 +165,12 @@ export default function WorkCircleInviteScreen() {
           </Text>
         ) : null}
       </ScrollView>
-      <StickyBottomNavigation />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.color.surface
@@ -179,9 +188,9 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.tealSoft,
+    backgroundColor: theme.color.safeSoft,
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
+    borderColor: theme.color.safeBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 20
@@ -232,7 +241,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.lg,
     backgroundColor: theme.color.surfaceRaised,
     borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.3)',
+    borderColor: theme.color.border,
     padding: 14
   },
   infoText: {
@@ -270,4 +279,5 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.88
   }
-});
+  });
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -10,10 +10,11 @@ import {
   View
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { MessageCircle, Send, ShieldCheck, Siren } from 'lucide-react-native';
+import { MessageCircle, Send, ShieldCheck } from 'lucide-react-native';
 import type { RideChatMessage } from '@herway/shared';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { SpringPressable } from '../src/components/SpringPressable';
+import { useTheme } from '../src/context/ThemeContext';
 import { getActiveRideId } from '../src/firebase/activeRide';
 import {
   sendRideMessage,
@@ -22,17 +23,19 @@ import {
   type RideWithPin
 } from '../src/firebase/rides';
 import { useIdentity } from '../src/firebase/useIdentity';
-import { theme } from '../src/theme';
+import type { AppTheme } from '../src/theme';
 
 const QUICK_REPLIES = [
-  'I am at the main gate',
-  'Please wait 2 mins',
-  'Calling you now'
+  'I am at the security gate',
+  'Waiting at main porch',
+  'Please share vehicle plate'
 ] as const;
 
 export default function RideChatScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ rideId?: string }>();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const params = useLocalSearchParams<{ rideId?: string; prefill?: string }>();
   const identity = useIdentity();
   const scrollRef = useRef<ScrollView | null>(null);
 
@@ -40,7 +43,7 @@ export default function RideChatScreen() {
   const [ride, setRide] = useState<RideWithPin | null>(null);
   const [messages, setMessages] = useState<RideChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(typeof params.prefill === 'string' ? params.prefill : '');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
 
@@ -136,15 +139,6 @@ export default function RideChatScreen() {
                   : 'Private messages tied to your active trip'}
               </Text>
             </View>
-            <SpringPressable
-              onPress={() => router.push('/safety')}
-              accessibilityRole="button"
-              accessibilityLabel="Open Safety SOS"
-              style={styles.sosChip}
-            >
-              <Siren size={14} color={theme.color.textOnSos} />
-              <Text style={styles.sosChipText}>SOS</Text>
-            </SpringPressable>
           </View>
         </View>
 
@@ -269,7 +263,8 @@ export default function RideChatScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.color.surface },
   flex: { flex: 1 },
   headerWrap: {
@@ -471,4 +466,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.color.border
   }
-});
+  });
+}

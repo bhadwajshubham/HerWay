@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { ArrowLeft, Clock3, MapPin, Send, ShieldCheck } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { theme } from '../src/theme';
+import { useTheme } from '../src/context/ThemeContext';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
 
 export default function WorkCircleRequestScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
   const params = useLocalSearchParams<{ name?: string }>();
   const name = typeof params.name === 'string' && params.name ? params.name : 'Verified coworker';
   const [destination, setDestination] = useState('');

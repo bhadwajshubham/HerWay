@@ -1,6 +1,6 @@
 import { AlertCircle, Inbox } from 'lucide-react-native';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import { theme } from '../theme';
+import { useTheme } from '../context/ThemeContext';
 
 interface StatusMessageProps {
   kind: 'loading' | 'error' | 'empty';
@@ -9,25 +9,54 @@ interface StatusMessageProps {
 }
 
 export function StatusMessage({ kind, title, detail }: StatusMessageProps) {
+  const { theme } = useTheme();
   const isError = kind === 'error';
 
   return (
     <View
       accessibilityRole={isError ? 'alert' : 'text'}
-      style={[styles.card, isError && styles.cardError]}
+      style={[
+        styles.card,
+        {
+          borderRadius: theme.radius.lg,
+          borderColor: isError ? theme.color.sosBorder : theme.color.border,
+          backgroundColor: theme.color.surfaceRaised,
+          gap: theme.layout.cardGap,
+          marginTop: theme.layout.cardGap
+        }
+      ]}
     >
-      <View style={[styles.iconWrap, isError && styles.iconWrapError]}>
+      <View
+        style={[
+          styles.iconWrap,
+          {
+            borderRadius: theme.radius.md,
+            backgroundColor: isError ? theme.color.sosSoft : theme.color.safeSoft
+          }
+        ]}
+      >
         {kind === 'loading' ? (
-          <ActivityIndicator size="small" color={theme.color.teal} accessibilityLabel={title} />
+          <ActivityIndicator size="small" color={theme.color.safe} accessibilityLabel={title} />
         ) : isError ? (
-          <AlertCircle size={18} color={theme.color.danger} />
+          <AlertCircle size={18} color={theme.color.sosSubtext} />
         ) : (
-          <Inbox size={18} color={theme.color.teal} />
+          <Inbox size={18} color={theme.color.safe} />
         )}
       </View>
       <View style={styles.copy}>
-        <Text style={styles.title}>{title}</Text>
-        {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+        <Text style={[styles.title, { color: theme.color.ink, fontFamily: theme.font.bold }]}>
+          {title}
+        </Text>
+        {detail ? (
+          <Text
+            style={[
+              styles.detail,
+              { color: theme.color.textSecondary, fontFamily: theme.font.regular }
+            ]}
+          >
+            {detail}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
@@ -36,45 +65,27 @@ export function StatusMessage({ kind, title, detail }: StatusMessageProps) {
 const styles = StyleSheet.create({
   card: {
     minHeight: 72,
-    borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: theme.layout.cardGap,
-    marginTop: theme.layout.cardGap
-  },
-  cardError: {
-    borderColor: 'rgba(239, 68, 68, 0.45)',
-    backgroundColor: theme.color.surfaceRaised
+    paddingVertical: 12
   },
   iconWrap: {
     width: 36,
     height: 36,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.color.tealSoft,
     alignItems: 'center',
     justifyContent: 'center'
-  },
-  iconWrapError: {
-    backgroundColor: theme.color.dangerSoft
   },
   copy: {
     flex: 1
   },
   title: {
-    color: theme.color.white,
-    fontSize: 14,
-    fontFamily: theme.font.bold
+    fontSize: 14
   },
   detail: {
-    color: theme.color.muted,
     fontSize: 12,
     lineHeight: 18,
-    marginTop: 2,
-    fontFamily: theme.font.regular
+    marginTop: 2
   }
 });

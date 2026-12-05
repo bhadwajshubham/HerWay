@@ -1,53 +1,187 @@
-import { useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+﻿import { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextStyle
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import {
-  ArrowRight,
-  Building2,
+  ArrowLeft,
   CarFront,
   Check,
-  Home,
+  ChevronRight,
+  KeyRound,
+  LogOut,
   MapPin,
-  Share2,
+  Pencil,
+  PhoneCall,
+  RefreshCw,
   ShieldCheck,
-  Siren,
-  UserRound
+  Sparkles,
+  Users,
+  X
 } from 'lucide-react-native';
-import { clearFirebaseIdToken } from '../src/auth/session';
-import { ScreenHeader } from '../src/components/ScreenHeader';
-import { SpringPressable } from '../src/components/SpringPressable';
-import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
-import { useAuth } from '../src/firebase/useAuth';
+import { ApiErrorResponseSchema, ProfileUpsertRequestSchema } from '@herway/shared';
+import { getFreshFirebaseIdToken, updateAuthDisplayName } from '../src/auth/firebaseClient';
 import { useIdentity } from '../src/firebase/useIdentity';
-import { theme } from '../src/theme';
+import { useAuth } from '../src/firebase/useAuth';
+import { getApiUrl } from '../src/config/apiUrl';
+import { useTheme, ThemeSwitchPill } from '../src/context/ThemeContext';
+import { SlidingSegmentedControl } from '../src/components/SlidingSegmentedControl';
+import { SosShieldButton } from '../src/components/SosShieldButton';
+import { SpringPressable } from '../src/components/SpringPressable';
+import { UserAvatar } from '../src/components/UserAvatar';
+import { FadeIn } from '../src/components/motion';
+import { hapticLight, hapticSelection, hapticSuccess } from '../src/lib/haptics';
 
-type ProfileTab = 'profile' | 'groups' | 'payment';
+interface LoadedProfile {
+  displayName?: string;
+  phoneE164?: string;
+  email?: string;
+}
 
-const SUB_TABS: readonly { id: ProfileTab; label: string }[] = [
-  { id: 'profile', label: 'Profile' },
-  { id: 'groups', label: 'Circles' },
-  { id: 'payment', label: 'Payment' }
+type ProfileSection = 'account' | 'preferences';
+
+const PROFILE_TABS: readonly { id: ProfileSection; label: string }[] = [
+  { id: 'account', label: 'Account' },
+  { id: 'preferences', label: 'Preferences' }
 ];
+
+const WEB_INPUT_RESET: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { user, signOutUser } = useAuth();
   const identity = useIdentity();
-  const [activeTab, setActiveTab] = useState<ProfileTab>('profile');
-  const [quietRide, setQuietRide] = useState(true);
+  const { user, signOutUser } = useAuth();
+  const { theme, resolvedMode, preference } = useTheme();
+
+  const [profile, setProfile] = useState<LoadedProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [activeTab, setActiveTab] = useState<ProfileSection>('account');
+  const [pinCheckEnabled, setPinCheckEnabled] = useState(true);
+  const [quietRideEnabled, setQuietRideEnabled] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
 
-  const displayName = identity.ready ? identity.displayName : 'HerWay Member';
-  const avatarLetter = displayName.trim().charAt(0).toUpperCase() || 'H';
-  const memberCode = identity.uid ? identity.uid.slice(0, 6).toUpperCase() : 'HYD-01';
-  const contactLine = user?.phoneNumber || user?.email || 'Verified HerWay Account';
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [savingName, setSavingName] = useState(false);
+  const [nameFeedback, setNameFeedback] = useState('');
+
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const token = await getFreshFirebaseIdToken();
+      if (!token) {
+        setProfile(null);
+        setLoading(false);
+        return;
+      }
+      const response = await fetch(`${getApiUrl()}/api/v1/profile`, {
+        headers: { authorization: `Bearer ${token}` }
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (response.status === 404) {
+          setProfile(null);
+          return;
+        }
+        const apiErr = ApiErrorResponseSchema.safeParse(body);
+        throw new Error(
+          apiErr.success
+            ? apiErr.data.error.message ?? 'Could not load profile'
+            : 'Could not load profile'
+        );
+      }
+      if (typeof body === 'object' && body !== null) {
+        const rec = body as Record<string, unknown>;
+        setProfile({
+          displayName: typeof rec.displayName === 'string' ? rec.displayName : undefined,
+          phoneE164: typeof rec.phoneE164 === 'string' ? rec.phoneE164 : undefined,
+          email: typeof rec.email === 'string' ? rec.email : undefined
+        });
+      }
+    } catch {
+      setProfile(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
+
+  const resolvedDisplayName =
+    identity.displayName !== 'HerWay member' && identity.displayName !== 'Guest'
+      ? identity.displayName
+      : profile?.displayName?.trim() || user?.displayName?.trim() || 'Verified Commuter';
+
+  const contactLine =
+    profile?.phoneE164 || profile?.email || user?.email || user?.phoneNumber || 'Verified HerWay Member';
+
+  const startEditName = () => {
+    hapticLight();
+    setNameFeedback('');
+    setNameDraft(resolvedDisplayName === 'Verified Commuter' ? '' : resolvedDisplayName);
+    setEditingName(true);
+  };
+
+  const saveFullName = async () => {
+    if (savingName) return;
+    const cleaned = nameDraft.trim().replace(/\s+/g, ' ');
+    const check = ProfileUpsertRequestSchema.safeParse({
+      displayName: cleaned,
+      preferredLanguage: 'en',
+      accessibilityPreferences: []
+    });
+    if (!check.success) {
+      setNameFeedback(check.error.issues[0]?.message ?? 'Enter your full name (2–80 characters).');
+      return;
+    }
+
+    setSavingName(true);
+    setNameFeedback('');
+    try {
+      const saved = await updateAuthDisplayName(cleaned);
+      setProfile((prev) => ({ ...(prev ?? {}), displayName: saved }));
+      const token = await getFreshFirebaseIdToken().catch(() => null);
+      if (token) {
+        await fetch(`${getApiUrl()}/api/v1/profile`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            authorization: `Bearer ${token}`,
+            'Idempotency-Key': `profile-name-${Date.now()}`
+          },
+          body: JSON.stringify(check.data)
+        }).catch(() => undefined);
+      }
+      hapticSuccess();
+      setEditingName(false);
+      setNameFeedback('Full name updated across HerWay');
+    } catch (err) {
+      setNameFeedback(err instanceof Error ? err.message : 'Unable to save full name.');
+    } finally {
+      setSavingName(false);
+    }
+  };
 
   const handleSignOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
     try {
       await signOutUser();
-      await clearFirebaseIdToken();
       router.replace('/auth');
     } finally {
       setSigningOut(false);
@@ -55,602 +189,791 @@ export default function ProfileScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.color.surface }]}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        <ScreenHeader badge="ACCOUNT" tone="teal" />
-
-        {/* 1. Sanctuary Member Hero Card */}
-        <View style={styles.heroCard}>
-          <View style={styles.heroTopRow}>
-            <View style={styles.tierBadge}>
-              <ShieldCheck size={12} color={theme.color.primary} />
-              <Text style={styles.tierBadgeText}>WOMEN-ONLY VERIFIED</Text>
-            </View>
-            <Text style={styles.memberId}>ID • #{memberCode}</Text>
+        {/* Clean Stack Header with Back + Title + SOS */}
+        <View style={styles.topRow}>
+          <View style={styles.topLeft}>
+            <SpringPressable
+              haptic="light"
+              onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+              style={[
+                styles.backCircle,
+                {
+                  backgroundColor: theme.color.surfaceRaised,
+                  borderColor: theme.color.border,
+                  borderTopColor: theme.color.glassSpecular
+                }
+              ]}
+            >
+              <ArrowLeft size={18} color={theme.color.ink} />
+            </SpringPressable>
+            <Text
+              accessibilityRole="header"
+              style={[styles.screenTitle, { color: theme.color.ink, fontFamily: theme.font.bold }]}
+            >
+              Profile
+            </Text>
           </View>
 
-          <View style={styles.identityRow}>
-            <View style={styles.avatarRing}>
-              <View style={styles.avatarInner}>
-                <Text style={styles.avatarText}>{avatarLetter}</Text>
-              </View>
-              <View style={styles.verifiedDot}>
-                <Check size={10} color={theme.color.textOnAccent} strokeWidth={3} />
-              </View>
-            </View>
-
-            <View style={styles.identityCopy}>
-              <Text numberOfLines={1} style={styles.memberName}>
-                {displayName}
-              </Text>
-              <Text numberOfLines={1} style={styles.memberContact}>
-                {contactLine}
-              </Text>
-              <View style={styles.corridorRow}>
-                <MapPin size={11} color={theme.color.primary} />
-                <Text style={styles.corridorText}>Hyderabad Commute Corridor</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.statsRow}>
-            <View style={styles.statBox}>
-              <Text style={styles.statValue}>100%</Text>
-              <Text style={styles.statLabel}>Women Fleet</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Text style={styles.statValue}>0%</Text>
-              <Text style={styles.statLabel}>Commission</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Text style={[styles.statValue, { color: theme.color.verified }]}>PIN</Text>
-              <Text style={styles.statLabel}>Start Guard</Text>
-            </View>
-          </View>
+          <SosShieldButton compact />
         </View>
 
-        {/* 2. Segmented Sub-Tabs: Profile | History | Groups | Payment */}
-        <View style={styles.subTabBar} accessibilityRole="tablist">
-          {SUB_TABS.map((tab) => {
-            const active = tab.id === activeTab;
-            return (
-              <SpringPressable
-                key={tab.id}
-                onPress={() => setActiveTab(tab.id)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                style={[styles.subTabBtn, active && styles.subTabBtnActive]}
-              >
-                <Text style={[styles.subTabText, active && styles.subTabTextActive]}>
-                  {tab.label}
+        {loading ? (
+          <View
+            style={[
+              styles.loadingBar,
+              { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
+            ]}
+          >
+            <ActivityIndicator size="small" color={theme.color.ink} />
+            <Text style={[styles.loadingText, { color: theme.color.textSecondary }]}>
+              Syncing account...
+            </Text>
+          </View>
+        ) : null}
+
+        {error ? (
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.color.sosSoft, borderColor: theme.color.sosBorder }
+            ]}
+          >
+            <Text style={[styles.errorText, { color: theme.color.sosSubtext }]}>{error}</Text>
+          </View>
+        ) : null}
+
+        {/* Luminous Specular Hero Identity Card + Full Name Editor */}
+        <FadeIn delay={15} translateY={6}>
+          <View
+            style={[
+              styles.heroCard,
+              {
+                backgroundColor: theme.color.surfaceElevated,
+                borderColor: theme.color.border,
+                borderTopColor: theme.color.glassSpecular
+              }
+            ]}
+          >
+            <View style={styles.identityRow}>
+              <View style={styles.avatarWrap}>
+                <UserAvatar uri={user?.photoURL} name={resolvedDisplayName} size={60} />
+                <View
+                  style={[
+                    styles.verifiedBadge,
+                    { backgroundColor: theme.color.safe, borderColor: theme.color.surfaceElevated }
+                  ]}
+                >
+                  <ShieldCheck size={12} color="#FFFFFF" />
+                </View>
+              </View>
+
+              <View style={styles.identityCopy}>
+                {editingName ? (
+                  <View style={styles.nameEditRow}>
+                    <TextInput
+                      value={nameDraft}
+                      onChangeText={setNameDraft}
+                      placeholder="Enter your full name"
+                      placeholderTextColor={theme.color.muted}
+                      maxLength={80}
+                      autoFocus
+                      returnKeyType="done"
+                      onSubmitEditing={() => void saveFullName()}
+                      style={[
+                        styles.nameInput,
+                        {
+                          backgroundColor: theme.color.surfaceRaised,
+                          borderColor: theme.color.borderDark,
+                          color: theme.color.ink,
+                          fontFamily: theme.font.semibold
+                        },
+                        WEB_INPUT_RESET
+                      ]}
+                    />
+                    <SpringPressable
+                      onPress={() => void saveFullName()}
+                      disabled={savingName}
+                      accessibilityRole="button"
+                      accessibilityLabel="Save full name"
+                      style={[styles.nameIconBtn, { backgroundColor: theme.color.ctaBg }]}
+                    >
+                      <Check size={15} color={theme.color.ctaText} />
+                    </SpringPressable>
+                    <SpringPressable
+                      onPress={() => setEditingName(false)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel editing name"
+                      style={[
+                        styles.nameIconBtn,
+                        {
+                          backgroundColor: theme.color.surfaceRaised,
+                          borderColor: theme.color.border,
+                          borderWidth: 1
+                        }
+                      ]}
+                    >
+                      <X size={15} color={theme.color.textSecondary} />
+                    </SpringPressable>
+                  </View>
+                ) : (
+                  <View style={styles.nameDisplayRow}>
+                    <Text
+                      numberOfLines={2}
+                      style={[
+                        styles.memberName,
+                        { color: theme.color.ink, fontFamily: theme.font.bold }
+                      ]}
+                    >
+                      {resolvedDisplayName}
+                    </Text>
+                    <SpringPressable
+                      onPress={startEditName}
+                      accessibilityRole="button"
+                      accessibilityLabel="Edit full name"
+                      style={[
+                        styles.editPill,
+                        {
+                          backgroundColor: theme.color.surfaceRaised,
+                          borderColor: theme.color.border
+                        }
+                      ]}
+                    >
+                      <Pencil size={11} color={theme.color.textSecondary} />
+                      <Text
+                        style={[
+                          styles.editPillText,
+                          { color: theme.color.textSecondary, fontFamily: theme.font.semibold }
+                        ]}
+                      >
+                        Edit
+                      </Text>
+                    </SpringPressable>
+                  </View>
+                )}
+
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.memberSub,
+                    { color: theme.color.textSecondary, fontFamily: theme.font.regular }
+                  ]}
+                >
+                  {contactLine}
                 </Text>
-              </SpringPressable>
-            );
-          })}
-        </View>
 
-        {/* 3. Sub-Tab Panels */}
-        {activeTab === 'profile' ? (
-          <View style={styles.panelStack}>
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Ride Preferences</Text>
-
-              <View style={styles.prefRow}>
-                <View style={styles.prefCopy}>
-                  <Text style={styles.prefTitle}>Verified Women Captains Only</Text>
-                  <Text style={styles.prefSub}>Enforced on every solo ride and pool</Text>
-                </View>
-                <View style={styles.enforcedPill}>
-                  <Text style={styles.enforcedText}>Enforced</Text>
-                </View>
-              </View>
-
-              <SpringPressable
-                onPress={() => setQuietRide((v) => !v)}
-                accessibilityRole="button"
-                style={styles.prefRow}
-              >
-                <View style={styles.prefCopy}>
-                  <Text style={styles.prefTitle}>Quiet Commute Preference</Text>
-                  <Text style={styles.prefSub}>Minimal conversation unless needed</Text>
-                </View>
-                <View style={[styles.togglePill, quietRide && styles.togglePillActive]}>
-                  <Text style={[styles.toggleText, quietRide && styles.toggleTextActive]}>
-                    {quietRide ? 'Active' : 'Off'}
+                <View style={styles.corridorLine}>
+                  <MapPin size={12} color={theme.color.safe} />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.corridorText,
+                      { color: theme.color.muted, fontFamily: theme.font.semibold }
+                    ]}
+                  >
+                    Verified Rider · HITEC City, Hyderabad
                   </Text>
                 </View>
-              </SpringPressable>
+              </View>
             </View>
 
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Saved Places</Text>
-              <SpringPressable
-                onPress={() => router.push({ pathname: '/destination', params: { dropoff: 'HITEC City' } })}
-                accessibilityRole="button"
-                style={styles.linkRow}
+            {nameFeedback ? (
+              <Text
+                style={[
+                  styles.nameFeedback,
+                  {
+                    color: nameFeedback.includes('updated')
+                      ? theme.color.safe
+                      : theme.color.sosSubtext,
+                    fontFamily: theme.font.semibold
+                  }
+                ]}
               >
-                <View style={styles.linkLeft}>
-                  <Home size={16} color={theme.color.primary} />
-                  <View>
-                    <Text style={styles.linkTitle}>Mindspace / HITEC City</Text>
-                    <Text style={styles.linkSub}>Quick work corridor</Text>
-                  </View>
+                {nameFeedback}
+              </Text>
+            ) : null}
+          </View>
+        </FadeIn>
+
+        {/* Appearance Card */}
+        <FadeIn delay={35} translateY={6}>
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.color.surfaceRaised,
+                borderColor: theme.color.border,
+                borderTopColor: theme.color.glassSpecular
+              }
+            ]}
+          >
+            <View style={styles.sectionHeaderRow}>
+              <Text
+                style={[styles.sectionTitle, { color: theme.color.ink, fontFamily: theme.font.bold }]}
+              >
+                Appearance
+              </Text>
+              <Text
+                style={[
+                  styles.modeCaption,
+                  { color: theme.color.muted, fontFamily: theme.font.semibold }
+                ]}
+              >
+                {preference === 'auto'
+                  ? `Auto (${resolvedMode === 'dark' ? 'Dark' : 'Light'})`
+                  : resolvedMode === 'dark'
+                    ? 'Obsidian Dark'
+                    : 'Porcelain Light'}
+              </Text>
+            </View>
+            <ThemeSwitchPill />
+          </View>
+        </FadeIn>
+
+        {/* UI-Thread Spring Segmented Tabs */}
+        <SlidingSegmentedControl
+          options={PROFILE_TABS}
+          value={activeTab}
+          onChange={setActiveTab}
+          variant="elevated"
+          height={42}
+        />
+
+        {activeTab === 'account' ? (
+          <View style={styles.stack}>
+            <View
+              style={[
+                styles.groupedList,
+                {
+                  backgroundColor: theme.color.surfaceRaised,
+                  borderColor: theme.color.border,
+                  borderTopColor: theme.color.glassSpecular
+                }
+              ]}
+            >
+              <SpringPressable
+                onPress={() => router.push('/ride-share?tab=circles')}
+                style={[
+                  styles.groupedRow,
+                  { borderBottomWidth: 1, borderBottomColor: theme.color.borderSubtle }
+                ]}
+              >
+                <View style={[styles.rowIconWell, { backgroundColor: theme.color.primarySoft }]}>
+                  <Users size={17} color={theme.color.ink} />
                 </View>
-                <ArrowRight size={15} color={theme.color.muted} />
+                <View style={styles.rowCopy}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.rowTitle, { color: theme.color.ink, fontFamily: theme.font.semibold }]}
+                  >
+                    Corporate Circles
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.rowSub, { color: theme.color.muted }]}
+                  >
+                    Verified workplace &amp; campus pools
+                  </Text>
+                </View>
+                <ChevronRight size={17} color={theme.color.muted} />
               </SpringPressable>
 
               <SpringPressable
-                onPress={() => router.push({ pathname: '/destination', params: { dropoff: 'Gachibowli' } })}
-                accessibilityRole="button"
-                style={styles.linkRow}
+                onPress={() => router.push('/schedule-ride')}
+                style={styles.groupedRow}
               >
-                <View style={styles.linkLeft}>
-                  <Building2 size={16} color={theme.color.blush} />
-                  <View>
-                    <Text style={styles.linkTitle}>Gachibowli / Financial District</Text>
-                    <Text style={styles.linkSub}>IT park corridor</Text>
-                  </View>
+                <View style={[styles.rowIconWell, { backgroundColor: theme.color.primarySoft }]}>
+                  <PhoneCall size={17} color={theme.color.ink} />
                 </View>
-                <ArrowRight size={15} color={theme.color.muted} />
+                <View style={styles.rowCopy}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.rowTitle, { color: theme.color.ink, fontFamily: theme.font.semibold }]}
+                  >
+                    Scheduled Rides
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.rowSub, { color: theme.color.muted }]}
+                  >
+                    Plan recurring shifts &amp; airport slots
+                  </Text>
+                </View>
+                <ChevronRight size={17} color={theme.color.muted} />
               </SpringPressable>
             </View>
 
             <SpringPressable
               onPress={() => router.push('/captain')}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.captainCard, pressed && styles.pressed]}
+              style={[styles.captainCard, { backgroundColor: theme.color.ctaBg }]}
             >
-              <View style={styles.linkLeft}>
-                <View style={styles.captainIcon}>
-                  <CarFront size={18} color={theme.color.textOnAccent} />
-                </View>
-                <View>
-                  <Text style={styles.captainTitle}>Switch to Captain Mode</Text>
-                  <Text style={styles.captainSub}>Accept rides, verify 4-digit PIN, keep 100% fare</Text>
-                </View>
+              <View style={[styles.rowIconWell, { backgroundColor: 'rgba(11, 11, 13, 0.08)' }]}>
+                <CarFront size={18} color={theme.color.ctaText} />
               </View>
-              <ArrowRight size={17} color={theme.color.textOnAccent} />
+              <View style={styles.rowCopy}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.captainTitle,
+                    { color: theme.color.ctaText, fontFamily: theme.font.bold }
+                  ]}
+                >
+                  Captain &amp; Peer Mode
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.captainSub, { color: theme.color.ctaText, opacity: 0.72 }]}
+                >
+                  Accept verified pickups &amp; verify 4-digit Start PINs
+                </Text>
+              </View>
+              <ChevronRight size={18} color={theme.color.ctaText} />
+            </SpringPressable>
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.groupedList,
+              {
+                backgroundColor: theme.color.surfaceRaised,
+                borderColor: theme.color.border,
+                borderTopColor: theme.color.glassSpecular
+              }
+            ]}
+          >
+            <View
+              style={[
+                styles.groupedRow,
+                { borderBottomWidth: 1, borderBottomColor: theme.color.borderSubtle }
+              ]}
+            >
+              <View style={[styles.rowIconWell, { backgroundColor: theme.color.safeSoft }]}>
+                <Sparkles size={16} color={theme.color.safe} />
+              </View>
+              <View style={styles.rowCopy}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.rowTitle, { color: theme.color.ink, fontFamily: theme.font.semibold }]}
+                >
+                  Women-Only Commute
+                </Text>
+                <Text numberOfLines={1} style={[styles.rowSub, { color: theme.color.muted }]}>
+                  Always enforced across HerWay rides &amp; pools
+                </Text>
+              </View>
+              <View style={[styles.badgeGreen, { backgroundColor: theme.color.safeSoft }]}>
+                <Text
+                  style={[
+                    styles.badgeGreenText,
+                    { color: theme.color.safe, fontFamily: theme.font.bold }
+                  ]}
+                >
+                  Active
+                </Text>
+              </View>
+            </View>
+
+            <SpringPressable
+              onPress={() => {
+                hapticSelection();
+                setPinCheckEnabled((v) => !v);
+              }}
+              style={[
+                styles.groupedRow,
+                { borderBottomWidth: 1, borderBottomColor: theme.color.borderSubtle }
+              ]}
+            >
+              <View style={[styles.rowIconWell, { backgroundColor: theme.color.primarySoft }]}>
+                <KeyRound size={16} color={theme.color.ink} />
+              </View>
+              <View style={styles.rowCopy}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.rowTitle, { color: theme.color.ink, fontFamily: theme.font.semibold }]}
+                >
+                  4-Digit Start PIN
+                </Text>
+                <Text numberOfLines={1} style={[styles.rowSub, { color: theme.color.muted }]}>
+                  Confirm PIN before trip begins
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.pillToggle,
+                  {
+                    backgroundColor: pinCheckEnabled
+                      ? theme.color.safeSoft
+                      : theme.color.surfaceElevated,
+                    borderColor: pinCheckEnabled ? theme.color.safeBorder : theme.color.border
+                  }
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.pillToggleText,
+                    {
+                      color: pinCheckEnabled ? theme.color.safe : theme.color.muted,
+                      fontFamily: theme.font.bold
+                    }
+                  ]}
+                >
+                  {pinCheckEnabled ? 'On' : 'Off'}
+                </Text>
+              </View>
             </SpringPressable>
 
-            <View style={styles.footerActions}>
-              <SpringPressable
-                onPress={() => router.push('/safety')}
-                accessibilityRole="button"
-                style={styles.footerBtn}
-              >
-                <Siren size={15} color={theme.color.sos} />
-                <Text style={styles.footerBtnText}>Safety & SOS</Text>
-              </SpringPressable>
-
-              <SpringPressable
-                onPress={() => void handleSignOut()}
-                disabled={signingOut}
-                accessibilityRole="button"
-                style={styles.signOutBtn}
-              >
-                <UserRound size={15} color={theme.color.sos} />
-                <Text style={styles.signOutText}>
-                  {signingOut ? 'Signing out...' : 'Sign Out'}
+            <SpringPressable
+              onPress={() => {
+                hapticSelection();
+                setQuietRideEnabled((v) => !v);
+              }}
+              style={styles.groupedRow}
+            >
+              <View style={[styles.rowIconWell, { backgroundColor: theme.color.primarySoft }]}>
+                <ShieldCheck size={16} color={theme.color.ink} />
+              </View>
+              <View style={styles.rowCopy}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.rowTitle, { color: theme.color.ink, fontFamily: theme.font.semibold }]}
+                >
+                  Quiet Cabin Default
                 </Text>
-              </SpringPressable>
-            </View>
-          </View>
-        ) : null}
-
-                {activeTab === 'groups' ? (
-          <View style={styles.panelStack}>
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Commute Pools & Circles</Text>
-
-              <SpringPressable
-                onPress={() => router.push('/ride-share')}
-                accessibilityRole="button"
-                style={styles.linkRow}
-              >
-                <View style={styles.linkLeft}>
-                  <Share2 size={16} color={theme.color.primary} />
-                  <View>
-                    <Text style={styles.linkTitle}>Daily Commute Pools</Text>
-                    <Text style={styles.linkSub}>Split carpool & scooty shifts on your corridor</Text>
-                  </View>
-                </View>
-                <ArrowRight size={15} color={theme.color.muted} />
-              </SpringPressable>
-
-              <SpringPressable
-                onPress={() => router.push({ pathname: '/ride-share', params: { tab: 'circles' } })}
-                accessibilityRole="button"
-                style={styles.linkRow}
-              >
-                <View style={styles.linkLeft}>
-                  <Building2 size={16} color={theme.color.blush} />
-                  <View>
-                    <Text style={styles.linkTitle}>Work Circle</Text>
-                    <Text style={styles.linkSub}>Verified company & campus commute groups</Text>
-                  </View>
-                </View>
-                <ArrowRight size={15} color={theme.color.muted} />
-              </SpringPressable>
-            </View>
-          </View>
-        ) : null}
-
-        {activeTab === 'payment' ? (
-          <View style={styles.panelStack}>
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Direct Payment (0% Commission)</Text>
-
-              <View style={styles.payRow}>
-                <View style={styles.payBadge}>
-                  <Text style={styles.payBadgeText}>UPI</Text>
-                </View>
-                <View style={styles.prefCopy}>
-                  <Text style={styles.prefTitle}>Direct UPI to Captain</Text>
-                  <Text style={styles.prefSub}>GPay, PhonePe, Paytm • 100% fare goes to Captain</Text>
-                </View>
-                <Check size={16} color={theme.color.verified} />
+                <Text numberOfLines={1} style={[styles.rowSub, { color: theme.color.muted }]}>
+                  Low-noise commute preference
+                </Text>
               </View>
-
-              <View style={styles.payRow}>
-                <View style={styles.payBadge}>
-                  <Text style={styles.payBadgeText}>₹</Text>
-                </View>
-                <View style={styles.prefCopy}>
-                  <Text style={styles.prefTitle}>Cash on Arrival</Text>
-                  <Text style={styles.prefSub}>Pay exact OSRM fare shown on your trip receipt</Text>
-                </View>
+              <View
+                style={[
+                  styles.pillToggle,
+                  {
+                    backgroundColor: quietRideEnabled
+                      ? theme.color.safeSoft
+                      : theme.color.surfaceElevated,
+                    borderColor: quietRideEnabled ? theme.color.safeBorder : theme.color.border
+                  }
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.pillToggleText,
+                    {
+                      color: quietRideEnabled ? theme.color.safe : theme.color.muted,
+                      fontFamily: theme.font.bold
+                    }
+                  ]}
+                >
+                  {quietRideEnabled ? 'On' : 'Off'}
+                </Text>
               </View>
-            </View>
+            </SpringPressable>
           </View>
-        ) : null}
+        )}
+
+        <View style={styles.footerRow}>
+          <SpringPressable
+            onPress={() => void loadProfile()}
+            style={[
+              styles.footerBtn,
+              { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
+            ]}
+          >
+            <RefreshCw size={15} color={theme.color.ink} />
+            <Text style={[styles.footerBtnText, { color: theme.color.ink, fontFamily: theme.font.semibold }]}>
+              Sync Profile
+            </Text>
+          </SpringPressable>
+
+          <SpringPressable
+            onPress={() => void handleSignOut()}
+            disabled={signingOut}
+            style={[
+              styles.signOutBtn,
+              { backgroundColor: theme.color.sosSoft, borderColor: theme.color.sosBorder }
+            ]}
+          >
+            <LogOut size={15} color={theme.color.sosSubtext} />
+            <Text
+              style={[
+                styles.signOutText,
+                { color: theme.color.sosSubtext, fontFamily: theme.font.semibold }
+              ]}
+            >
+              {signingOut ? 'Signing out...' : 'Sign out'}
+            </Text>
+          </SpringPressable>
+        </View>
       </ScrollView>
-
-      <StickyBottomNavigation />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: theme.color.surface },
+  screen: { flex: 1 },
   scroll: { width: '100%' },
   content: {
-    paddingHorizontal: theme.layout.screenPadding,
+    paddingHorizontal: 18,
     paddingTop: 14,
-    paddingBottom: 108,
-    gap: 14
+    paddingBottom: 42,
+    gap: 16
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12
+  },
+  topLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12
+  },
+  backCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  screenTitle: {
+    fontSize: 25,
+    letterSpacing: -0.5
+  },
+  loadingBar: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+  loadingText: {
+    fontSize: 12.5
   },
   heroCard: {
-    borderRadius: theme.radius.xxl,
-    backgroundColor: theme.color.surfaceRaised,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: theme.color.borderAccent,
     padding: 16,
-    gap: 14
-  },
-  heroTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between'
-  },
-  tierBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.primarySoft
-  },
-  tierBadgeText: {
-    color: theme.color.primary,
-    fontSize: 10,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.6
-  },
-  memberId: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.semibold
+    gap: 10
   },
   identityRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14
   },
-  avatarRing: {
+  avatarWrap: {
     width: 60,
     height: 60,
-    borderRadius: 30,
-    padding: 2,
-    backgroundColor: theme.color.primary,
-    alignItems: 'center',
-    justifyContent: 'center'
+    position: 'relative',
+    flexShrink: 0
   },
-  avatarInner: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 28,
-    backgroundColor: theme.color.surfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  avatarText: {
-    color: theme.color.blush,
-    fontSize: 22,
-    fontFamily: theme.font.serif,
-    fontWeight: '700'
-  },
-  verifiedDot: {
+  verifiedBadge: {
     position: 'absolute',
     right: -2,
     bottom: -2,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: theme.color.verified,
+    width: 21,
+    height: 21,
+    borderRadius: 10.5,
     borderWidth: 2,
-    borderColor: theme.color.surfaceRaised,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  identityCopy: { flex: 1 },
+  identityCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3
+  },
+  nameDisplayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
   memberName: {
-    color: theme.color.white,
-    fontSize: 20,
-    fontFamily: theme.font.serif,
-    fontWeight: '600'
+    fontSize: 19,
+    lineHeight: 23,
+    letterSpacing: -0.35,
+    flexShrink: 1
   },
-  memberContact: {
-    color: theme.color.blushMuted,
-    fontSize: 12,
-    fontFamily: theme.font.regular,
-    marginTop: 2
-  },
-  corridorRow: {
+  editPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginTop: 4
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexShrink: 0
+  },
+  editPillText: {
+    fontSize: 11
+  },
+  nameEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  nameInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 14
+  },
+  nameIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0
+  },
+  nameFeedback: {
+    fontSize: 12
+  },
+  memberSub: {
+    fontSize: 12.5
+  },
+  corridorLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2
   },
   corridorText: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.semibold
+    fontSize: 11.5,
+    flexShrink: 1
   },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 8
-  },
-  statBox: {
-    flex: 1,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.surfaceElevated,
-    paddingVertical: 10,
-    alignItems: 'center'
-  },
-  statValue: {
-    color: theme.color.white,
-    fontSize: 15,
-    fontFamily: theme.font.bold
-  },
-  statLabel: {
-    color: theme.color.muted,
-    fontSize: 10,
-    fontFamily: theme.font.semibold,
-    marginTop: 2
-  },
-  subTabBar: {
-    flexDirection: 'row',
-    backgroundColor: theme.color.surfaceRaised,
-    borderRadius: theme.radius.pill,
+  card: {
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: theme.color.border,
-    padding: 4,
-    gap: 4
-  },
-  subTabBtn: {
-    flex: 1,
-    minHeight: 38,
-    borderRadius: theme.radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  subTabBtnActive: {
-    backgroundColor: theme.color.primary
-  },
-  subTabText: {
-    color: theme.color.muted,
-    fontSize: 12,
-    fontFamily: theme.font.semibold
-  },
-  subTabTextActive: {
-    color: theme.color.textOnAccent,
-    fontFamily: theme.font.bold
-  },
-  panelStack: { gap: 12 },
-  sectionCard: {
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    padding: 14,
+    padding: 15,
     gap: 10
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
   },
   sectionTitle: {
-    color: theme.color.white,
-    fontSize: 14,
-    fontFamily: theme.font.bold
+    fontSize: 14
   },
-  prefRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    backgroundColor: theme.color.surfaceElevated,
-    borderRadius: theme.radius.lg,
-    padding: 12
+  modeCaption: {
+    fontSize: 11.5
   },
-  prefCopy: { flex: 1 },
-  prefTitle: {
-    color: theme.color.white,
-    fontSize: 13,
-    fontFamily: theme.font.bold
+  stack: {
+    gap: 12
   },
-  prefSub: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.regular,
-    marginTop: 2
-  },
-  enforcedPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.verifiedSoft
-  },
-  enforcedText: {
-    color: theme.color.verified,
-    fontSize: 11,
-    fontFamily: theme.font.bold
-  },
-  togglePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.surface,
+  groupedList: {
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: theme.color.border
+    overflow: 'hidden'
   },
-  togglePillActive: {
-    backgroundColor: theme.color.primarySoft,
-    borderColor: theme.color.primary
-  },
-  toggleText: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.bold
-  },
-  toggleTextActive: {
-    color: theme.color.primary
-  },
-  linkRow: {
+  groupedRow: {
+    paddingHorizontal: 15,
+    paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: theme.color.surfaceElevated,
-    borderRadius: theme.radius.lg,
-    padding: 12
+    gap: 12
   },
-  linkLeft: {
-    flexDirection: 'row',
+  rowIconWell: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
-    gap: 11,
-    flex: 1
+    justifyContent: 'center',
+    flexShrink: 0
   },
-  linkTitle: {
-    color: theme.color.white,
-    fontSize: 13,
-    fontFamily: theme.font.bold
+  rowCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2
   },
-  linkSub: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.regular,
-    marginTop: 1
+  rowTitle: {
+    fontSize: 14,
+    letterSpacing: -0.15
+  },
+  rowSub: {
+    fontSize: 12
   },
   captainCard: {
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.primary,
-    padding: 14,
+    borderRadius: 22,
+    paddingHorizontal: 15,
+    paddingVertical: 15,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10
-  },
-  captainIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(11, 13, 18, 0.14)',
-    alignItems: 'center',
-    justifyContent: 'center'
+    gap: 12
   },
   captainTitle: {
-    color: theme.color.textOnAccent,
-    fontSize: 14,
-    fontFamily: theme.font.bold
+    fontSize: 14.5,
+    letterSpacing: -0.2
   },
   captainSub: {
-    color: 'rgba(11, 13, 18, 0.78)',
-    fontSize: 11,
-    fontFamily: theme.font.semibold,
-    marginTop: 1
+    fontSize: 12
   },
-  payRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: theme.color.surfaceElevated,
-    borderRadius: theme.radius.lg,
-    padding: 12
+  badgeGreen: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    flexShrink: 0
   },
-  payBadge: {
-    width: 40,
-    height: 28,
-    borderRadius: theme.radius.sm,
-    backgroundColor: theme.color.surface,
+  badgeGreenText: {
+    fontSize: 11
+  },
+  pillToggle: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: theme.color.border,
-    alignItems: 'center',
-    justifyContent: 'center'
+    flexShrink: 0
   },
-  payBadgeText: {
-    color: theme.color.blush,
-    fontSize: 11,
-    fontFamily: theme.font.bold
+  pillToggleText: {
+    fontSize: 11
   },
-  footerActions: {
+  footerRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 2
+    marginTop: 4
   },
   footerBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.surfaceRaised,
+    height: 46,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: theme.color.border,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7
   },
   footerBtnText: {
-    color: theme.color.white,
-    fontSize: 12,
-    fontFamily: theme.font.bold
+    fontSize: 13
   },
   signOutBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.sosSoft,
+    height: 46,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: theme.color.sosBorder,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7
   },
   signOutText: {
-    color: theme.color.sosSubtext,
-    fontSize: 12,
-    fontFamily: theme.font.bold
+    fontSize: 13
   },
-  pressed: { opacity: 0.86 }
+  errorText: {
+    fontSize: 13
+  }
 });

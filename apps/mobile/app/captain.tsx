@@ -1,32 +1,56 @@
-import { useCallback, useEffect, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextStyle
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   ArrowRight,
-  CarFront,
+  CheckCircle2,
+  Headphones,
+  IndianRupee,
   KeyRound,
+  Lightbulb,
   MapPin,
   MessageCircle,
   Navigation,
   ShieldCheck,
   Star
 } from 'lucide-react-native';
-import type { RideRequest } from '@herway/shared';
-import { theme } from '../src/theme';
+import { SAFE_STEP_GUARDIAN_BONUS_INR, type RideRequest } from '@herway/shared';
+import { useTheme } from '../src/context/ThemeContext';
+import type { AppTheme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
 import { ScreenHeader } from '../src/components/ScreenHeader';
+import { UserAvatar } from '../src/components/UserAvatar';
+import { VehicleShowcase } from '../src/components/VehicleShowcase';
 import { FadeIn, PopIn } from '../src/components/motion';
+import { hapticLight, hapticSuccess } from '../src/lib/haptics';
 import {
   acceptRide,
   advanceRide,
+  cancelRide,
+  confirmRidePayment,
+  subscribeCaptainRides,
   subscribeOpenRides,
-  subscribeRide,
   type RideWithPin
 } from '../src/firebase/rides';
 import { ensureCaptainProfile, getCaptainProfile } from '../src/firebase/captains';
 import { publishLiveLocation, watchDeviceLocation } from '../src/firebase/liveLocation';
 import { useIdentity } from '../src/firebase/useIdentity';
+
+const WEB_INPUT_RESET: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
 
 const NEXT_ACTION: Partial<Record<RideRequest['status'], string>> = {
   DRIVER_ACCEPTED: 'Mark arrived',
@@ -36,17 +60,34 @@ const NEXT_ACTION: Partial<Record<RideRequest['status'], string>> = {
 
 export default function CaptainScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const identity = useIdentity();
 
   const [rides, setRides] = useState<RideWithPin[]>([]);
+  const [captainRides, setCaptainRides] = useState<RideWithPin[]>([]);
   const [loadingRides, setLoadingRides] = useState(true);
-  const [active, setActive] = useState<RideWithPin | null>(null);
   const [vehicle, setVehicle] = useState('Maruti Swift Dzire');
   const [plate, setPlate] = useState('TS 09 HW 2026');
   const [pinInput, setPinInput] = useState('');
   const [gpsLive, setGpsLive] = useState(false);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const active = useMemo(
+    () =>
+      captainRides.find(
+        (r) => r.status !== 'COMPLETED' && r.status !== 'CANCELLED'
+      ) ?? null,
+    [captainRides]
+  );
+  const unsettledRide = useMemo(
+    () =>
+      captainRides.find(
+        (r) => r.status === 'COMPLETED' && r.paymentStatus !== 'PAID'
+      ) ?? null,
+    [captainRides]
+  );
 
   const activeRideId = active?.rideId ?? '';
   const activeStatus = active?.status;
@@ -79,20 +120,16 @@ export default function CaptainScreen() {
   }, [identity.ready]);
 
   useEffect(() => {
-    if (!activeRideId) return;
-    return subscribeRide(
-      activeRideId,
-      (next) => {
-        if (!next || next.status === 'COMPLETED' || next.status === 'CANCELLED') {
-          setActive(null);
-          setPinInput('');
-        } else {
-          setActive(next);
-        }
-      },
+    if (!identity.ready || !identity.uid) {
+      setCaptainRides([]);
+      return;
+    }
+    return subscribeCaptainRides(
+      identity.uid,
+      (next) => setCaptainRides(next),
       (error) => setStatus(error.message)
     );
-  }, [activeRideId]);
+  }, [identity.ready, identity.uid]);
 
   useEffect(() => {
     if (
@@ -132,11 +169,12 @@ export default function CaptainScreen() {
       try {
         const captain = await ensureCaptainProfile(identity.uid, {
           displayName: identity.displayName,
+          photoURL: identity.photoURL,
           vehicle,
           plate
         });
         await acceptRide(ride.rideId, captain);
-        setActive({ ...ride, status: 'DRIVER_ACCEPTED', captain });
+        hapticSuccess();
         setPinInput('');
       } catch (error) {
         setStatus(error instanceof Error ? error.message : 'Could not accept the ride.');
@@ -156,18 +194,15 @@ export default function CaptainScreen() {
         setStatus("Enter the rider's 4-digit Start PIN before starting the trip.");
         return;
       }
-      if (active.startPin && cleanPin !== active.startPin) {
-        setStatus('Incorrect Start PIN. Ask the rider to verify her 4-digit code.');
-        return;
-      }
     }
 
     setBusy(true);
     setStatus('');
     try {
       const verifiedPin = active.status === 'ARRIVED' ? pinInput.replace(/\D/g, '') : undefined;
-      await advanceRide(active.rideId, active.status, identity.uid, verifiedPin);
-      if (active.status === 'ARRIVED') {
+      const nextState = await advanceRide(active.rideId, active.status, identity.uid, verifiedPin);
+      hapticSuccess();
+      if (active.status === 'ARRIVED' || nextState === 'COMPLETED') {
         setPinInput('');
       }
     } catch (error) {
@@ -176,6 +211,55 @@ export default function CaptainScreen() {
       setBusy(false);
     }
   }, [active, busy, identity.uid, pinInput]);
+
+  const onCancelActive = useCallback(() => {
+    if (!active || busy || !identity.uid) return;
+    const runCancel = () => {
+      setBusy(true);
+      setStatus('');
+      void cancelRide(active.rideId, identity.uid)
+        .then(() => {
+          hapticLight();
+          setPinInput('');
+        })
+        .catch((err: unknown) =>
+          setStatus(err instanceof Error ? err.message : 'Could not cancel ride.')
+        )
+        .finally(() => setBusy(false));
+    };
+
+    if (Platform.OS === 'web') {
+      const confirmed =
+        typeof window !== 'undefined'
+          ? window.confirm('Cancel this accepted ride? The customer will be notified.')
+          : true;
+      if (confirmed) runCancel();
+      return;
+    }
+
+    Alert.alert('Cancel ride?', 'The customer will be notified immediately.', [
+      { text: 'Keep ride', style: 'cancel' },
+      { text: 'Cancel ride', style: 'destructive', onPress: runCancel }
+    ]);
+  }, [active, busy, identity.uid]);
+
+  const onConfirmPayment = useCallback(
+    async (ride: RideWithPin) => {
+      if (busy || !identity.uid) return;
+      setBusy(true);
+      setStatus('');
+      try {
+        await confirmRidePayment(ride.rideId, identity.uid);
+        hapticSuccess();
+        setStatus(`Payment confirmed for ${ride.riderName}.`);
+      } catch (err) {
+        setStatus(err instanceof Error ? err.message : 'Could not confirm payment.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, identity.uid]
+  );
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -200,12 +284,24 @@ export default function CaptainScreen() {
         <FadeIn delay={60}>
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
-              <Text style={styles.microLabel}>CAPTAIN VEHICLE</Text>
+              <View style={styles.captainIdentityWrap}>
+                <UserAvatar uri={identity.photoURL} name={identity.displayName} size={34} />
+                <View>
+                  <Text style={styles.microLabel}>CAPTAIN VEHICLE</Text>
+                  <Text style={styles.captainProfileName}>{identity.displayName}</Text>
+                </View>
+              </View>
               <View style={styles.womenTag}>
                 <ShieldCheck size={12} color={theme.color.safe} />
                 <Text style={styles.womenTagText}>Online</Text>
               </View>
             </View>
+            <VehicleShowcase
+              variant="hero"
+              vehicleName={vehicle}
+              plate={plate}
+              badgeText="Registered Vehicle"
+            />
             <View style={styles.vehicleInputsRow}>
               <TextInput
                 value={vehicle}
@@ -213,7 +309,7 @@ export default function CaptainScreen() {
                 placeholder="Vehicle model"
                 placeholderTextColor={theme.color.muted}
                 accessibilityLabel="Captain vehicle model"
-                style={[styles.inputField, styles.inputFlex]}
+                style={[styles.inputField, styles.inputFlex, WEB_INPUT_RESET]}
               />
               <TextInput
                 value={plate}
@@ -222,7 +318,7 @@ export default function CaptainScreen() {
                 placeholder="TS 09..."
                 placeholderTextColor={theme.color.muted}
                 accessibilityLabel="Vehicle license plate"
-                style={[styles.inputField, styles.plateInput]}
+                style={[styles.inputField, styles.plateInput, WEB_INPUT_RESET]}
               />
             </View>
           </View>
@@ -251,6 +347,27 @@ export default function CaptainScreen() {
                 Rider: {active.riderName} • {active.seats} {active.seats === 1 ? 'seat' : 'seats'}
               </Text>
 
+              {active.safeStepWait || (active.vibePreset && active.vibePreset !== 'calm') ? (
+                <View style={styles.captainPrefsRow}>
+                  {active.safeStepWait ? (
+                    <View style={styles.bonusChip}>
+                      <Lightbulb size={12} color={theme.color.warning} />
+                      <Text style={styles.bonusChipText}>
+                        Safe-Step 90s · +₹{SAFE_STEP_GUARDIAN_BONUS_INR} Bonus
+                      </Text>
+                    </View>
+                  ) : null}
+                  {active.vibePreset && active.vibePreset !== 'calm' ? (
+                    <View style={styles.vibeChip}>
+                      <Headphones size={12} color={theme.color.ink} />
+                      <Text style={styles.vibeChipText}>
+                        {active.vibePreset === 'quiet' ? 'Quiet · No Small Talk' : 'AC High'}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+
               {active.status === 'ARRIVED' ? (
                 <View style={styles.pinWrap}>
                   <KeyRound size={17} color={theme.color.primary} />
@@ -262,7 +379,7 @@ export default function CaptainScreen() {
                     placeholder="Enter rider 4-digit PIN"
                     placeholderTextColor={theme.color.muted}
                     accessibilityLabel="Rider 4-digit start PIN"
-                    style={styles.pinField}
+                    style={[styles.pinField, WEB_INPUT_RESET]}
                   />
                 </View>
               ) : null}
@@ -280,6 +397,7 @@ export default function CaptainScreen() {
                 </SpringPressable>
 
                 <SpringPressable
+                  haptic="light"
                   onPress={() => void onAdvance()}
                   disabled={busy}
                   accessibilityRole="button"
@@ -288,6 +406,53 @@ export default function CaptainScreen() {
                   <Text style={styles.primaryBtnText}>{NEXT_ACTION[active.status]}</Text>
                 </SpringPressable>
               </View>
+
+              {active.status === 'DRIVER_ACCEPTED' || active.status === 'ARRIVED' ? (
+                <SpringPressable
+                  haptic="light"
+                  onPress={onCancelActive}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  style={styles.cancelActiveBtn}
+                >
+                  <Text style={styles.cancelActiveText}>Cancel ride</Text>
+                </SpringPressable>
+              ) : null}
+            </View>
+          </PopIn>
+        ) : null}
+
+        {/* Completed Ride Payment Confirmation */}
+        {unsettledRide ? (
+          <PopIn delay={40}>
+            <View style={styles.paymentCard}>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.paymentTitleRow}>
+                  <IndianRupee size={16} color={theme.color.primary} />
+                  <Text style={styles.activeTitle}>Collect & Confirm Fare</Text>
+                </View>
+                <Text style={styles.fareChip}>
+                  ₹{Math.round(unsettledRide.fareQuote?.amount ?? 0)}
+                </Text>
+              </View>
+              <Text style={styles.riderSub}>
+                {unsettledRide.riderName} • {unsettledRide.pickup} → {unsettledRide.dropoff}
+              </Text>
+              <Text style={styles.paymentMeta}>
+                {unsettledRide.paymentStatus === 'PENDING_CONFIRMATION'
+                  ? `Customer marked paid via ${unsettledRide.paymentMethod ?? 'UPI/Cash'}`
+                  : 'Waiting for customer to select UPI or Cash'}
+              </Text>
+              <SpringPressable
+                haptic="light"
+                disabled={busy}
+                onPress={() => void onConfirmPayment(unsettledRide)}
+                accessibilityRole="button"
+                style={[styles.primaryBtn, busy && styles.disabled]}
+              >
+                <CheckCircle2 size={16} color={theme.color.textOnAccent} />
+                <Text style={styles.primaryBtnText}>Confirm Payment Received</Text>
+              </SpringPressable>
             </View>
           </PopIn>
         ) : null}
@@ -308,7 +473,11 @@ export default function CaptainScreen() {
               <FadeIn key={ride.rideId} delay={index * 40}>
                 <View style={styles.card}>
                   <View style={styles.rideHeader}>
-                    <CarFront size={18} color={theme.color.primary} />
+                    <UserAvatar
+                      uri={ride.riderPhotoURL}
+                      name={ride.riderName}
+                      size={32}
+                    />
                     <Text style={styles.riderName}>{ride.riderName}</Text>
                     {ride.fareQuote ? (
                       <Text style={styles.fareChip}>₹{Math.round(ride.fareQuote.amount)}</Text>
@@ -331,6 +500,27 @@ export default function CaptainScreen() {
                       {ride.dropoff}
                     </Text>
                   </View>
+
+                  {ride.safeStepWait || (ride.vibePreset && ride.vibePreset !== 'calm') ? (
+                    <View style={styles.captainPrefsRow}>
+                      {ride.safeStepWait ? (
+                        <View style={styles.bonusChip}>
+                          <Lightbulb size={12} color={theme.color.warning} />
+                          <Text style={styles.bonusChipText}>
+                            Safe-Step +₹{SAFE_STEP_GUARDIAN_BONUS_INR} Bonus
+                          </Text>
+                        </View>
+                      ) : null}
+                      {ride.vibePreset && ride.vibePreset !== 'calm' ? (
+                        <View style={styles.vibeChip}>
+                          <Headphones size={12} color={theme.color.ink} />
+                          <Text style={styles.vibeChipText}>
+                            {ride.vibePreset === 'quiet' ? 'Quiet Ride' : 'AC High'}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
 
                   <SpringPressable
                     onPress={() => void onAccept(ride)}
@@ -359,7 +549,8 @@ export default function CaptainScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.color.surface },
   content: {
     width: '100%',
@@ -607,5 +798,89 @@ const styles = StyleSheet.create({
     color: theme.color.sosSubtext,
     fontSize: 13,
     fontFamily: theme.font.semibold
+  },
+  captainIdentityWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+  captainProfileName: {
+    color: theme.color.ink,
+    fontSize: 14,
+    fontFamily: theme.font.bold,
+    marginTop: 1
+  },
+  cancelActiveBtn: {
+    marginTop: 10,
+    minHeight: 40,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.color.sosBorder,
+    backgroundColor: theme.color.sosSoft,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  cancelActiveText: {
+    color: theme.color.sosSubtext,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  paymentCard: {
+    marginTop: 14,
+    borderRadius: theme.radius.xl,
+    borderWidth: 1,
+    borderColor: theme.color.borderAccent,
+    backgroundColor: theme.color.surfaceRaised,
+    padding: 16,
+    gap: 6
+  },
+  paymentTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  paymentMeta: {
+    color: theme.color.safe,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  captainPrefsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10
+  },
+  bonusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.warningSoft,
+    borderWidth: 1,
+    borderColor: theme.color.warningBorder
+  },
+  bonusChipText: {
+    color: theme.color.warning,
+    fontSize: 11,
+    fontFamily: theme.font.bold
+  },
+  vibeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border
+  },
+  vibeChipText: {
+    color: theme.color.ink,
+    fontSize: 11,
+    fontFamily: theme.font.semibold
   }
-});
+  });
+}

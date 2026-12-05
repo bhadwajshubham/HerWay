@@ -10,6 +10,7 @@ import {
 import { config, firebaseAdminConfigured, liveDispatchEnabled } from './config.js';
 import { registerPhase1Routes } from './routes/phase1.js';
 import { registerCommunityRoutes } from './routes/community.js';
+import { registerConciergeRoutes } from './routes/concierge.js';
 import { registerDemoRoutes } from './routes/demo.js';
 
 let firebaseReadinessCacheExpiresAt = 0;
@@ -52,12 +53,26 @@ async function verifyProductionFirebaseReadiness(
 
 export function buildApp() {
   const app = Fastify({
+    trustProxy: config.NODE_ENV === 'production',
     logger: {
       level: config.NODE_ENV === 'test' ? 'silent' : 'info'
     }
   });
 
-  app.register(cors, { origin: false });
+  app.register(cors, {
+    origin:
+      config.NODE_ENV === 'production'
+        ? false
+        : (origin, cb) => {
+            if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+              cb(null, true);
+              return;
+            }
+            cb(null, false);
+          },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key']
+  });
   app.register(helmet);
 
   app.addHook('onRequest', async (request, reply) => {
@@ -109,11 +124,14 @@ export function buildApp() {
     });
   });
 
-  registerPhase1Routes(app);
-  registerCommunityRoutes(app);
-  if (config.APP_MODE === 'demo' || config.NODE_ENV === 'test') {
-    registerDemoRoutes(app);
-  }
+  void app.register(async (scoped) => {
+    registerPhase1Routes(scoped);
+    registerCommunityRoutes(scoped);
+    registerConciergeRoutes(scoped);
+    if (config.APP_MODE === 'demo' || config.NODE_ENV === 'test') {
+      registerDemoRoutes(scoped);
+    }
+  });
 
   app.get('/api/v1/config/public', async () => {
     const firebase = {

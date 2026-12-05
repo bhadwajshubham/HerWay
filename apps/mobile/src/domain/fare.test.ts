@@ -51,4 +51,13 @@ describe('fare quotes', () => {
     expect(quote.source).toBe('estimate');
     expect(quote.amount).toBe(40 + 3.5 * 50 + 0.3 * 90);
   });
+
+  it('prices Verified Peer Lift (quick) below Captain (calm) and Comfort tiers', () => {
+    const sample = { distanceKm: 6, durationMin: 14, source: 'osrm' as const };
+    const peer = quoteFare('quick', sample, 1);
+    const calm = quoteFare('calm', sample, 1);
+    const comfort = quoteFare('comfort', sample, 1);
+    expect(peer.amount).toBeLessThan(calm.amount);
+    expect(calm.amount).toBeLessThan(comfort.amount);
+  });
 });

@@ -1,0 +1,822 @@
+import type { FastifyInstance } from 'fastify';
+import {
+  ConciergeRequestSchema,
+  ConciergeResponseSchema,
+  type ConciergeBookingDraft,
+  type ConciergeLanguage,
+  type ConciergeRequest,
+  type ConciergeResponse,
+  type ConciergeVoiceName
+} from '@herway/shared';
+import { config } from '../config.js';
+
+interface HyderabadHub {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  aliases: readonly string[];
+}
+
+const HYDERABAD_HUBS: readonly HyderabadHub[] = [
+  {
+    id: 'hitec-city',
+    label: 'HITEC City, Hyderabad',
+    lat: 17.4435,
+    lng: 78.3772,
+    aliases: ['hitec', 'hi-tech', 'hitech', 'hi tech', 'cyber towers', 'cyber tower']
+  },
+  {
+    id: 'gachibowli',
+    label: 'Gachibowli Circle, Hyderabad',
+    lat: 17.4401,
+    lng: 78.3489,
+    aliases: ['gachibowli', 'gachi', 'dlf', 'wipro circle']
+  },
+  {
+    id: 'madhapur',
+    label: 'Madhapur Metro, Hyderabad',
+    lat: 17.4483,
+    lng: 78.3915,
+    aliases: ['madhapur', 'ayyappa', 'inorbit', 'kavuri']
+  },
+  {
+    id: 'kondapur',
+    label: 'Kondapur Junction, Hyderabad',
+    lat: 17.4622,
+    lng: 78.3568,
+    aliases: ['kondapur', 'botanical', 'kothaguda', 'sharath city', 'amb mall']
+  },
+  {
+    id: 'financial-district',
+    label: 'Financial District, Nanakramguda',
+    lat: 17.4193,
+    lng: 78.3435,
+    aliases: ['financial district', 'nanakramguda', 'isb', 'waverock']
+  },
+  {
+    id: 'jubilee-hills',
+    label: 'Jubilee Hills Checkpost, Hyderabad',
+    lat: 17.4311,
+    lng: 78.4112,
+    aliases: ['jubilee', 'jubilee hills', 'road no 36', 'checkpost']
+  },
+  {
+    id: 'banjara-hills',
+    label: 'Banjara Hills Road 1, Hyderabad',
+    lat: 17.4156,
+    lng: 78.4347,
+    aliases: ['banjara', 'banjara hills', 'gvk one']
+  },
+  {
+    id: 'airport',
+    label: 'Rajiv Gandhi Intl Airport (RGIA)',
+    lat: 17.2403,
+    lng: 78.4294,
+    aliases: ['airport', 'rgia', 'shamshabad', 'flight', 'terminal']
+  },
+  {
+    id: 'miyapur',
+    label: 'Miyapur Metro Station, Hyderabad',
+    lat: 17.4968,
+    lng: 78.3614,
+    aliases: ['miyapur', 'kphb', 'kukatpally']
+  },
+  {
+    id: 'mindspace',
+    label: 'Mindspace Gate 4, HITEC City',
+    lat: 17.4418,
+    lng: 78.3804,
+    aliases: ['mindspace', 'raheja', 'westin']
+  }
+];
+
+function speechLocaleForLanguage(
+  language: ConciergeLanguage
+): 'en-IN' | 'hi-IN' | 'pa-IN' | 'te-IN' {
+  switch (language) {
+    case 'hi':
+    case 'hr':
+      return 'hi-IN';
+    case 'pa':
+      return 'pa-IN';
+    case 'te':
+      return 'te-IN';
+    default:
+      return 'en-IN';
+  }
+}
+
+export function detectConciergeLanguage(
+  text: string,
+  preferred?: ConciergeLanguage
+): ConciergeLanguage {
+  const normalized = text.trim().toLowerCase();
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te';
+  if (/[\u0900-\u097F]/.test(text)) {
+    return /\b(मन्नै|तन्नै|थाणे|घणा|सै|म्हारा)\b/u.test(text) ? 'hr' : 'hi';
+  }
+  if (/\b(manne|tanne|thare|mhara|mharo|kaam sai|jana sai|le chal|chhora|ghana)\b/.test(normalized)) {
+    return 'hr';
+  }
+  if (/\b(mainu|tainu|chaddo|jaana ae|kidda|haanji|pind|sassi|chalo ji|ki haal)\b/.test(normalized)) {
+    return 'pa';
+  }
+  if (/\b(naku|naaku|vellali|kaavali|kavali|sahayam|ekkada|cheppandi|cab kavali)\b/.test(normalized)) {
+    return 'te';
+  }
+  if (
+    /\b(mujhe|jaana|jana|chahiye|bhej|kaha|kahan|safar|madad|darr|raat|bhai|behen|karo|lagao|batao)\b/.test(
+      normalized
+    )
+  ) {
+    return 'hi';
+  }
+  return preferred ?? 'en';
+}
+
+function findMatchedHub(text: string): HyderabadHub | null {
+  const normalized = text.toLowerCase();
+  for (const hub of HYDERABAD_HUBS) {
+    if (hub.aliases.some((alias) => normalized.includes(alias))) {
+      return hub;
+    }
+  }
+  return null;
+}
+
+function matchDestinationHub(text: string): HyderabadHub {
+  return findMatchedHub(text) ?? HYDERABAD_HUBS[0]!;
+}
+
+function hasExplicitDestination(text: string): boolean {
+  const normalized = text.toLowerCase();
+  if (HYDERABAD_HUBS.some((hub) => hub.aliases.some((alias) => normalized.includes(alias)))) {
+    return true;
+  }
+  return /\b(to|towards|se|tak|ki|vellali|jana|jaana|drop|airport|office|home|metro)\b/.test(
+    normalized
+  );
+}
+
+function isSafetyDistress(text: string): boolean {
+  const normalized = text.toLowerCase();
+  return /\b(sos|emergency|unsafe|scared|help|follow|following|madad|bachao|darr|sahayam|danger|threat)\b/.test(
+    normalized
+  );
+}
+
+function formatLocalizedReply(
+  language: ConciergeLanguage,
+  intent: ConciergeResponse['intent'],
+  destinationLabel: string,
+  safeStepWait: boolean
+): string {
+  const gateNote = safeStepWait ? ' Safe-Step 90s headlight wait ON.' : '';
+  if (intent === 'safety_help') {
+    switch (language) {
+      case 'hi':
+        return 'Main aapke saath hoon. Neeche Safety Shield khol diya hai — SOS bhejne ya trusted contact ko call karne ke liye tap karein.';
+      case 'pa':
+        return 'Main tuhade naal haan. Safety Shield khol ditta hai — SOS bhejan ya parivaar nu call karan layi button hold karo.';
+      case 'hr':
+        return 'Main thaare saath hoon. Safety Shield khol diya sai — SOS ar family call ka button saamne sai.';
+      case 'te':
+        return 'Nenu meetho unnanu. Safety Shield open chesanu — SOS pampadaniki leda emergency contact ki call cheyadaniki tap cheyandi.';
+      default:
+        return 'I am right here with you. I opened your Safety Shield so you can trigger Hold-to-SOS or call your trusted contact right away.';
+    }
+  }
+  if (intent === 'open_pool') {
+    switch (language) {
+      case 'hi':
+        return `${destinationLabel} ke liye verified Women Corporate Pool tayyar hai. Neeche Pool options check karein.`;
+      case 'pa':
+        return `${destinationLabel} layi verified Women Corporate Pool tayyar hai. Hethaan pool seats dekho.`;
+      case 'hr':
+        return `${destinationLabel} taayi verified Women Pool taiyar sai. Neeche dekh ke confirm kar lo.`;
+      case 'te':
+        return `${destinationLabel} kosam verified Women Corporate Pool siddham ga undi. Kindha chudandi.`;
+      default:
+        return `Verified Women Corporate Pools to ${destinationLabel} are ready. Review and join your co-riders below.`;
+    }
+  }
+  if (intent === 'schedule_ride') {
+    switch (language) {
+      case 'hi':
+        return `${destinationLabel} ki ride Reserve karne ke liye draft tayyar hai.${gateNote}`;
+      case 'pa':
+        return `${destinationLabel} di ride reserve karan layi draft tayyar hai.${gateNote}`;
+      case 'hr':
+        return `${destinationLabel} ki advance ride schedule taiyar sai.${gateNote}`;
+      case 'te':
+        return `${destinationLabel} ki advance ride schedule siddham ga undi.${gateNote}`;
+      default:
+        return `Your scheduled Women-Only commute draft to ${destinationLabel} is ready.${gateNote}`;
+    }
+  }
+  if (intent === 'info') {
+    switch (language) {
+      case 'hi':
+        return 'Namaste! Kahan jaana hai boliye — jaise "Mindspace se HITEC City Calm ride".';
+      case 'pa':
+        return 'Sat Sri Akal! Kithe jaana hai dasso — jivein "Gachibowli jaana ae".';
+      case 'hr':
+        return 'Ram Ram ji! Kit jaana sai batao — jyun "Kondapur le chal".';
+      case 'te':
+        return 'Namaskaram! Ekkadiki vellali cheppandi — udaharana ki "Gachibowli vellali".';
+      default:
+        return 'Hi! Tell me where in Hyderabad you are heading — solo, Corporate Pool, or advance reserve.';
+    }
+  }
+  switch (language) {
+    case 'hi':
+      return `${destinationLabel} ke liye verified Women-Only ride draft tayyar hai.${gateNote} Confirm karne ke liye neeche tap karein.`;
+    case 'pa':
+      return `${destinationLabel} layi verified Women-Only ride tayyar hai.${gateNote} Confirm karan layi hethaan tap karo.`;
+    case 'hr':
+      return `${destinationLabel} jaan khatir Women-Only ride taiyar sai.${gateNote} Neeche confirm dabao.`;
+    case 'te':
+      return `${destinationLabel} ki verified Women-Only ride siddham ga undi.${gateNote} Confirm cheyadaniki kindha tap cheyandi.`;
+    default:
+      return `Your Women-Only ride draft to ${destinationLabel} is ready.${gateNote} Tap below to confirm your pickup.`;
+  }
+}
+
+function buildFallbackSuggestions(
+  language: ConciergeLanguage,
+  intent: ConciergeResponse['intent']
+): string[] {
+  if (intent === 'safety_help') {
+    return ['Call emergency contact', 'Stay on line with me'];
+  }
+  switch (language) {
+    case 'hi':
+      return ['Comfort EV karo', 'Safe-Step 90s on rakho', 'AC High chahiye'];
+    case 'pa':
+      return ['Comfort EV karo', 'Safe-Step chalu rakho', 'Office Pool dekho'];
+    case 'hr':
+      return ['Comfort gaadi bhej', 'Safe-Step chalu rakh', 'AC tez kar'];
+    case 'te':
+      return ['Comfort EV cheyandi', 'Safe-Step 90s on cheyandi', 'AC High pettandi'];
+    default:
+      return ['Switch to Peer Lift', 'Upgrade to Comfort EV', 'Turn on Safe-Step 90s'];
+  }
+}
+
+export function buildFallbackConciergeResponse(
+  request: ConciergeRequest
+): ConciergeResponse {
+  const combinedHistory = (request.history ?? [])
+    .filter((h) => h.role === 'user')
+    .map((h) => h.text)
+    .join(' ');
+  const contextualText = combinedHistory ? `${combinedHistory} ${request.message}` : request.message;
+
+  const language = detectConciergeLanguage(request.message, request.preferredLanguage);
+  const speechLocale = speechLocaleForLanguage(language);
+  const text = request.message.toLowerCase();
+  const fullLower = contextualText.toLowerCase();
+  const pickupLabel = request.pickupHint ?? 'Mindspace Gate 4, HITEC City';
+
+  if (isSafetyDistress(request.message)) {
+    return ConciergeResponseSchema.parse({
+      provider: 'fallback',
+      model: resolveActiveFlashModel(),
+      detectedLanguage: language,
+      replyText: formatLocalizedReply(language, 'safety_help', pickupLabel, true),
+      speechLocale,
+      intent: 'safety_help',
+      bookingDraft: null,
+      suggestions: buildFallbackSuggestions(language, 'safety_help'),
+      safetyEscalationNotice:
+        'Manual rider confirmation required: opening Safety Shield for Hold-to-SOS and emergency contacts.'
+    });
+  }
+
+  const isPool =
+    request.modeHint === 'pool' ||
+    /\b(pool|carpool|share|co-rider|twin|sath|saath)\b/.test(text);
+  const isSchedule =
+    request.modeHint === 'reserve' ||
+    /\b(reserve|schedule|tomorrow|kal|subah|morning|evening|airport|baad|later)\b/.test(text);
+
+  if (!hasExplicitDestination(contextualText)) {
+    return ConciergeResponseSchema.parse({
+      provider: 'fallback',
+      model: resolveActiveFlashModel(),
+      detectedLanguage: language,
+      replyText: formatLocalizedReply(language, 'info', pickupLabel, true),
+      speechLocale,
+      intent: 'info',
+      bookingDraft: null,
+      suggestions: ['HITEC City calm ride', 'Peer Lift to Gachibowli', 'Reserve Airport EV']
+    });
+  }
+
+  const hub =
+    findMatchedHub(request.message) ??
+    [...(request.history ?? [])]
+      .reverse()
+      .map((turn) => findMatchedHub(turn.text))
+      .find((entry): entry is HyderabadHub => entry !== null) ??
+    matchDestinationHub(contextualText);
+  const safeStepWait = !/\b(no safe step|skip safe step|without safe step)\b/.test(fullLower);
+  const privacyDrop = !/\b(no privacy|exact gate)\b/.test(fullLower);
+  const vibePreset: ConciergeBookingDraft['vibePreset'] = /\b(ac|cool|thanda|fan)\b/.test(fullLower)
+    ? 'cool'
+    : /\b(calm|normal|baat|talk ok)\b/.test(fullLower)
+      ? 'calm'
+      : 'quiet';
+  const rideOption: ConciergeBookingDraft['rideOption'] = isPool
+    ? 'pool'
+    : /\b(peer|commuter|lift|cheaper|sasta|affordable)\b/.test(fullLower)
+      ? 'peer'
+      : /\b(comfort|sedan|suv|badi|space)\b/.test(fullLower)
+        ? 'comfort'
+        : 'calm';
+
+  const intent: ConciergeResponse['intent'] = isPool
+    ? 'open_pool'
+    : isSchedule
+      ? 'schedule_ride'
+      : 'book_ride';
+
+  return ConciergeResponseSchema.parse({
+    provider: 'fallback',
+    model: resolveActiveFlashModel(),
+    detectedLanguage: language,
+    replyText: formatLocalizedReply(language, intent, hub.label, safeStepWait),
+    speechLocale,
+    intent,
+    bookingDraft: {
+      pickupLabel,
+      destinationLabel: hub.label,
+      destinationLat: hub.lat,
+      destinationLng: hub.lng,
+      rideOption,
+      safeStepWait,
+      privacyDrop,
+      vibePreset
+    },
+    suggestions: buildFallbackSuggestions(language, intent)
+  });
+}
+
+function resolveActiveFlashModel(): string {
+  const configured = config.GEMINI_MODEL.trim();
+  if (!configured || configured === 'gemini-2.5-flash' || configured === 'gemini-3.8-flash') {
+    return 'gemini-3.5-flash-lite';
+  }
+  return configured;
+}
+
+interface MinimalWsEvent {
+  data?: unknown;
+}
+
+interface MinimalWebSocket {
+  send(data: string): void;
+  close(): void;
+  onopen: (() => void) | null;
+  onmessage: ((event: MinimalWsEvent) => void) | null;
+  onerror: (() => void) | null;
+  onclose: (() => void) | null;
+}
+
+function pcm24kToWavBase64(pcmChunks: Buffer[]): string | undefined {
+  const pcmData = Buffer.concat(pcmChunks);
+  if (pcmData.length === 0 || pcmData.length > 1_200_000) return undefined;
+
+  const header = Buffer.alloc(44);
+  const byteRate = 24000 * 2;
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmData.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(24000, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmData.length, 40);
+
+  return Buffer.concat([header, pcmData]).toString('base64');
+}
+
+async function decodeWsDataText(raw: unknown): Promise<string | null> {
+  if (typeof raw === 'string') return raw;
+  if (raw instanceof ArrayBuffer) return Buffer.from(raw).toString('utf8');
+  if (ArrayBuffer.isView(raw)) {
+    return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8');
+  }
+  if (raw && typeof (raw as { text?: () => Promise<string> }).text === 'function') {
+    return (raw as { text: () => Promise<string> }).text();
+  }
+  return null;
+}
+
+async function synthesizeGemini38LiveWav(
+  replyText: string,
+  apiKey: string,
+  liveModel: string,
+  voiceName: ConciergeVoiceName = 'Zephyr'
+): Promise<string | undefined> {
+  const WsCtor = (
+    globalThis as unknown as {
+      WebSocket?: new (url: string) => MinimalWebSocket;
+    }
+  ).WebSocket;
+  if (!WsCtor || config.NODE_ENV === 'test') return undefined;
+
+  const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  return new Promise<string | undefined>((resolve) => {
+    let settled = false;
+    let setupSentTurn = false;
+    const pcmChunks: Buffer[] = [];
+    let socket: MinimalWebSocket | null = null;
+
+    const finish = (wav?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      try {
+        socket?.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve(wav);
+    };
+
+    const deadline = setTimeout(() => {
+      finish(pcm24kToWavBase64(pcmChunks));
+    }, 6000);
+
+    try {
+      socket = new WsCtor(wsUrl);
+    } catch {
+      finish(undefined);
+      return;
+    }
+
+    socket.onopen = () => {
+      socket?.send(
+        JSON.stringify({
+          setup: {
+            model: `models/${liveModel}`,
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName }
+                }
+              }
+            },
+            systemInstruction: {
+              parts: [
+                {
+                  text: 'Read ONLY the exact message sent by the user aloud in a warm, caring, supportive female friend tone in her language—calm, clear, reassuring pace, never flat or robotic, with zero extra words.'
+                }
+              ]
+            }
+          }
+        })
+      );
+    };
+
+    socket.onmessage = (event) => {
+      void decodeWsDataText(event.data)
+        .then((text) => {
+          if (!text || settled) return;
+          const payload = JSON.parse(text) as {
+            setupComplete?: unknown;
+            serverContent?: {
+              turnComplete?: boolean;
+              modelTurn?: {
+                parts?: Array<{
+                  inlineData?: { mimeType?: string; data?: string };
+                }>;
+              };
+            };
+          };
+
+          if (payload.setupComplete && !setupSentTurn) {
+            setupSentTurn = true;
+            socket?.send(
+              JSON.stringify({
+                clientContent: {
+                  turns: [{ role: 'user', parts: [{ text: replyText }] }],
+                  turnComplete: true
+                }
+              })
+            );
+            return;
+          }
+
+          const parts = payload.serverContent?.modelTurn?.parts ?? [];
+          for (const part of parts) {
+            const b64 = part.inlineData?.data;
+            const mime = part.inlineData?.mimeType ?? '';
+            if (b64 && mime.includes('pcm')) {
+              pcmChunks.push(Buffer.from(b64, 'base64'));
+            }
+          }
+
+          if (payload.serverContent?.turnComplete) {
+            finish(pcm24kToWavBase64(pcmChunks));
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    socket.onerror = () => finish(undefined);
+    socket.onclose = () => finish(pcm24kToWavBase64(pcmChunks));
+  });
+}
+
+async function queryGeminiConcierge(
+  request: ConciergeRequest
+): Promise<ConciergeResponse | null> {
+  const apiKey = config.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+
+  const systemPrompt = [
+    'You are HerWay Saathi, a warm, caring, supportive female friend and travel companion for women commuters in Hyderabad, India.',
+    'Voice & chat style: speak naturally like a close trusted friend staying on the line to keep her safe and comfortable—warm, reassuring, crisp conversational sentences written for the ear, zero robotic bullet lists or stiff boilerplate.',
+    'Supported languages: English (en), Hindi/Hinglish (hi), Punjabi (pa), Haryanvi (hr), Telugu (te). Reply naturally in whichever language the rider speaks.',
+    'Maintain multi-turn memory: if the user refines an earlier turn (e.g. "make it comfort" or "switch to peer lift" or "turn on AC"), preserve their prior destination & preferences.',
+    'SAFETY INVARIANTS (NEVER VIOLATE):',
+    '1. NEVER claim to match/dispatch a specific captain, execute payment, verify ID, or automatically trigger SOS. Say you prepared her ride options card below to confirm.',
+    '2. If the user expresses fear, distress, or asks for emergency help, set intent="safety_help", bookingDraft=null, and safetyEscalationNotice explaining manual Safety Shield controls.',
+    '3. Return ONLY valid JSON matching this schema:',
+    '{',
+    '  "detectedLanguage": "en"|"hi"|"pa"|"hr"|"te",',
+    '  "replyText": string,',
+    '  "speechLocale": "en-IN"|"hi-IN"|"pa-IN"|"te-IN",',
+    '  "intent": "book_ride"|"open_pool"|"schedule_ride"|"safety_help"|"info",',
+    '  "bookingDraft": {',
+    '    "pickupLabel": string,',
+    '    "destinationLabel": string,',
+    '    "destinationLat": number,',
+    '    "destinationLng": number,',
+    '    "rideOption": "peer"|"calm"|"comfort"|"pool",',
+    '    "safeStepWait": boolean,',
+    '    "privacyDrop": boolean,',
+    '    "vibePreset": "quiet"|"cool"|"calm"',
+    '  } | null,',
+    '  "suggestions": [string, string],',
+    '  "safetyEscalationNotice"?: string',
+    '}'
+  ].join('\n');
+
+  const userPayload = JSON.stringify({
+    message: request.message,
+    preferredLanguage: request.preferredLanguage ?? null,
+    pickupHint: request.pickupHint ?? 'Mindspace Gate 4, HITEC City',
+    modeHint: request.modeHint ?? 'solo',
+    hyderabadHubs: HYDERABAD_HUBS.map((hub) => ({
+      label: hub.label,
+      lat: hub.lat,
+      lng: hub.lng
+    }))
+  });
+
+  const historyContents = (request.history ?? []).map((turn) => ({
+    role: turn.role,
+    parts: [{ text: turn.text }]
+  }));
+
+  const candidateModels = [
+    ...new Set([resolveActiveFlashModel(), 'gemini-3.8-flash'])
+  ];
+
+  try {
+    let rawJsonText = '';
+    let winningModel = candidateModels[0]!;
+
+    for (const modelName of candidateModels) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent`;
+
+      const requestGeneration = (includeThinking: boolean) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [...historyContents, { role: 'user', parts: [{ text: userPayload }] }],
+            generationConfig: {
+              maxOutputTokens: 900,
+              responseMimeType: 'application/json',
+              ...(includeThinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
+            }
+          }),
+          signal: controller.signal
+        });
+
+      let response = await requestGeneration(modelName.startsWith('gemini-3'));
+      if (!response.ok && response.status === 400 && modelName.startsWith('gemini-3')) {
+        response = await requestGeneration(false);
+      }
+
+      if (response.ok) {
+        const rawBody = (await response.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const text = rawBody.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        if (text) {
+          rawJsonText = text;
+          winningModel = modelName;
+          break;
+        }
+      }
+      if (response.status !== 503 && response.status !== 429 && response.status !== 404) {
+        break;
+      }
+    }
+
+    clearTimeout(timer);
+    if (!rawJsonText) return null;
+
+    const parsedJson = JSON.parse(rawJsonText) as Record<string, unknown>;
+    const replyText =
+      typeof parsedJson.replyText === 'string' ? parsedJson.replyText.trim().slice(0, 600) : '';
+    const sanitizedSuggestions = Array.isArray(parsedJson.suggestions)
+      ? parsedJson.suggestions
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim().slice(0, 60))
+          .slice(0, 3)
+      : undefined;
+    const sanitizedNotice =
+      typeof parsedJson.safetyEscalationNotice === 'string' &&
+      parsedJson.safetyEscalationNotice.trim().length > 0
+        ? parsedJson.safetyEscalationNotice.trim().slice(0, 240)
+        : undefined;
+    const rawDraft =
+      parsedJson.bookingDraft && typeof parsedJson.bookingDraft === 'object'
+        ? (parsedJson.bookingDraft as Record<string, unknown>)
+        : null;
+    const sanitizedDraft = rawDraft
+      ? (() => {
+          const fallbackHub = matchDestinationHub(
+            `${typeof rawDraft.destinationLabel === 'string' ? rawDraft.destinationLabel : ''} ${request.message}`
+          );
+          const rawOption =
+            typeof rawDraft.rideOption === 'string' ? rawDraft.rideOption.toLowerCase() : 'calm';
+          const rideOption: ConciergeBookingDraft['rideOption'] =
+            rawOption === 'peer' ||
+            rawOption === 'calm' ||
+            rawOption === 'comfort' ||
+            rawOption === 'pool'
+              ? rawOption
+              : 'calm';
+          const rawVibe =
+            typeof rawDraft.vibePreset === 'string' ? rawDraft.vibePreset.toLowerCase() : 'quiet';
+          const vibePreset: ConciergeBookingDraft['vibePreset'] =
+            rawVibe === 'quiet' || rawVibe === 'cool' || rawVibe === 'calm' ? rawVibe : 'quiet';
+          return {
+            pickupLabel:
+              typeof rawDraft.pickupLabel === 'string' && rawDraft.pickupLabel.trim().length >= 2
+                ? rawDraft.pickupLabel.trim().slice(0, 160)
+                : (request.pickupHint ?? 'Mindspace Gate 4, HITEC City'),
+            destinationLabel:
+              typeof rawDraft.destinationLabel === 'string' &&
+              rawDraft.destinationLabel.trim().length >= 2
+                ? rawDraft.destinationLabel.trim().slice(0, 160)
+                : fallbackHub.label,
+            destinationLat:
+              typeof rawDraft.destinationLat === 'number' && Number.isFinite(rawDraft.destinationLat)
+                ? rawDraft.destinationLat
+                : fallbackHub.lat,
+            destinationLng:
+              typeof rawDraft.destinationLng === 'number' && Number.isFinite(rawDraft.destinationLng)
+                ? rawDraft.destinationLng
+                : fallbackHub.lng,
+            rideOption,
+            safeStepWait: typeof rawDraft.safeStepWait === 'boolean' ? rawDraft.safeStepWait : true,
+            privacyDrop: typeof rawDraft.privacyDrop === 'boolean' ? rawDraft.privacyDrop : true,
+            vibePreset
+          };
+        })()
+      : null;
+
+    const resolvedVoice: ConciergeVoiceName = request.voiceName ?? 'Zephyr';
+    const baseCandidate = ConciergeResponseSchema.safeParse({
+      detectedLanguage: parsedJson.detectedLanguage,
+      replyText,
+      speechLocale: parsedJson.speechLocale,
+      intent: parsedJson.intent,
+      bookingDraft: sanitizedDraft,
+      ...(sanitizedSuggestions && sanitizedSuggestions.length > 0
+        ? { suggestions: sanitizedSuggestions }
+        : {}),
+      ...(sanitizedNotice ? { safetyEscalationNotice: sanitizedNotice } : {}),
+      provider: 'gemini',
+      model: winningModel,
+      voiceName: resolvedVoice
+    });
+    if (!baseCandidate.success) return null;
+
+    const audioBase64Wav =
+      request.wantAudio !== false && replyText
+        ? await synthesizeGemini38LiveWav(
+            replyText,
+            apiKey,
+            config.GEMINI_LIVE_MODEL,
+            resolvedVoice
+          )
+        : undefined;
+
+    return {
+      ...baseCandidate.data,
+      ...(audioBase64Wav
+        ? {
+            liveAudioModel: config.GEMINI_LIVE_MODEL,
+            audioBase64Wav
+          }
+        : {})
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function registerConciergeRoutes(app: FastifyInstance): void {
+  app.get('/api/v1/concierge/status', async () => {
+    return {
+      geminiConfigured: Boolean(config.GEMINI_API_KEY),
+      model: resolveActiveFlashModel(),
+      liveAudioModel: config.GEMINI_LIVE_MODEL,
+      defaultVoice: 'Zephyr',
+      availableVoices: ['Zephyr', 'Aoede', 'Leda'],
+      supportedLanguages: ['en', 'hi', 'pa', 'hr', 'te']
+    };
+  });
+
+  app.post(
+    '/api/v1/concierge/message',
+    {
+      config: {
+        rateLimit: {
+          max: 20,
+          timeWindow: '1 minute'
+        }
+      }
+    },
+    async (request, reply) => {
+    const parsed = ConciergeRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: {
+          code: 'INVALID_CONCIERGE_REQUEST',
+          message: parsed.error.issues[0]?.message ?? 'Invalid concierge prompt'
+        }
+      });
+    }
+
+    const geminiResult = await queryGeminiConcierge(parsed.data);
+    if (geminiResult) {
+      return geminiResult;
+    }
+
+    const resolvedVoice: ConciergeVoiceName = parsed.data.voiceName ?? 'Zephyr';
+    const fallback = {
+      ...buildFallbackConciergeResponse(parsed.data),
+      voiceName: resolvedVoice
+    };
+    if (config.GEMINI_API_KEY && parsed.data.wantAudio !== false) {
+      const audioBase64Wav = await synthesizeGemini38LiveWav(
+        fallback.replyText,
+        config.GEMINI_API_KEY,
+        config.GEMINI_LIVE_MODEL,
+        resolvedVoice
+      );
+      if (audioBase64Wav) {
+        return {
+          ...fallback,
+          liveAudioModel: config.GEMINI_LIVE_MODEL,
+          audioBase64Wav
+        };
+      }
+    }
+    return fallback;
+  });
+}

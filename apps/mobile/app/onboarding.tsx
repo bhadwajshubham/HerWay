@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, ChevronRight, ShieldCheck } from 'lucide-react-native';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -7,8 +7,9 @@ import {
   OnboardingCompleteRequestSchema,
   ProfileUpsertRequestSchema
 } from '@herway/shared';
-import { readFirebaseIdToken } from '../src/auth/session';
-import { theme } from '../src/theme';
+import { getFreshFirebaseIdToken } from '../src/auth/firebaseClient';
+import { useTheme } from '../src/context/ThemeContext';
+import type { AppTheme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { getApiUrl } from '../src/config/apiUrl';
 
@@ -18,6 +19,8 @@ function makeIdempotencyKey(prefix: string): string {
 
 export default function OnboardingScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [displayName, setDisplayName] = useState('');
   const [language, setLanguage] = useState<'en' | 'hi' | 'te'>('en');
   const [contactName, setContactName] = useState('');
@@ -33,7 +36,7 @@ export default function OnboardingScreen() {
     setStatus('Saving...');
     let token: string | null = null;
     try {
-      token = await readFirebaseIdToken();
+      token = await getFreshFirebaseIdToken();
     } catch {
       setStatus('Secure sign-in storage is unavailable. Retry after reopening the app.');
       return;
@@ -216,7 +219,8 @@ export default function OnboardingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.color.surface
@@ -243,7 +247,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     backgroundColor: theme.color.safeSoft,
     borderWidth: 1,
-    borderColor: 'rgba(78, 186, 135, 0.36)',
+    borderColor: theme.color.safeBorder,
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -379,4 +383,5 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.88
   }
-});
+  });
+}

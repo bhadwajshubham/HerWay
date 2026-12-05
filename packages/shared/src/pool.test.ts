@@ -3,6 +3,7 @@ import {
   CommunityPostCreateSchema,
   PoolCreateSchema,
   canJoinPool,
+  canRequestPoolSeat,
   poolStatusAfterJoin
 } from './pool.js';
 
@@ -73,6 +74,18 @@ describe('pool join guards', () => {
   it('marks a pool full exactly at capacity', () => {
     expect(poolStatusAfterJoin(3, 2)).toBe('OPEN');
     expect(poolStatusAfterJoin(3, 3)).toBe('FULL');
+  });
+
+  it('rejects duplicate pending seat requests', () => {
+    const withPending = {
+      ...base,
+      pendingRequests: [{ uid: 'rider-2', displayName: 'R2', requestedAt: 10 }]
+    };
+    expect(canRequestPoolSeat(base, 'rider-2')).toEqual({ ok: true });
+    expect(canRequestPoolSeat(withPending, 'rider-2')).toEqual({
+      ok: false,
+      reason: 'already_requested'
+    });
   });
 });
 

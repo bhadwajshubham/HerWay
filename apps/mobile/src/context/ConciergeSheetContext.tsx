@@ -1,0 +1,1195 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextStyle
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import {
+  ArrowRight,
+  Mic,
+  MicOff,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X
+} from 'lucide-react-native';
+import {
+  ConciergeResponseSchema,
+  type ConciergeBookingDraft,
+  type ConciergeLanguage,
+  type ConciergeResponse,
+  type ConciergeVoiceName
+} from '@herway/shared';
+import { useTheme } from './ThemeContext';
+import { useSafetySheet } from './SafetySheetContext';
+import { AppleBottomSheet } from '../components/AppleBottomSheet';
+import { BreathingDot, Pulse } from '../components/motion';
+import { SpringPressable } from '../components/SpringPressable';
+import { getApiUrl } from '../config/apiUrl';
+import { hapticLight, hapticSelection, hapticSuccess } from '../lib/haptics';
+
+export interface ConciergeOpenOptions {
+  pickupLabel?: string;
+  modeHint?: 'solo' | 'pool' | 'reserve';
+}
+
+interface ConciergeSheetContextValue {
+  openConcierge: (options?: ConciergeOpenOptions) => void;
+  closeConcierge: () => void;
+}
+
+const ConciergeSheetContext = createContext<ConciergeSheetContextValue>({
+  openConcierge: () => undefined,
+  closeConcierge: () => undefined
+});
+
+interface ChatTurn {
+  id: string;
+  role: 'user' | 'saathi';
+  text: string;
+  displayText?: string;
+  audioBase64Wav?: string;
+  response?: ConciergeResponse;
+}
+
+const WEB_INPUT_RESET: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
+
+const VOICE_PERSONAS: readonly {
+  id: ConciergeVoiceName;
+  label: string;
+}[] = [
+  { id: 'Zephyr', label: 'Zephyr · Best Friend' },
+  { id: 'Aoede', label: 'Aoede · Warm Calm' },
+  { id: 'Leda', label: 'Leda · Soft Gentle' }
+];
+
+const LANGUAGE_CHIPS: readonly {
+  id: ConciergeLanguage;
+  label: string;
+  speechLocale: string;
+  sample: string;
+}[] = [
+  {
+    id: 'en',
+    label: 'English',
+    speechLocale: 'en-IN',
+    sample: 'Book a quiet ride to HITEC City with Safe-Step on'
+  },
+  {
+    id: 'hi',
+    label: 'हिंदी',
+    speechLocale: 'hi-IN',
+    sample: 'Mujhe Mindspace se Gachibowli jaana hai, Safe-Step rakho'
+  },
+  {
+    id: 'pa',
+    label: 'ਪੰਜਾਬੀ',
+    speechLocale: 'pa-IN',
+    sample: 'Mainu Gachibowli jaana ae carpool naal'
+  },
+  {
+    id: 'hr',
+    label: 'हरियाणवी',
+    speechLocale: 'hi-IN',
+    sample: 'Manne Kondapur jana sai, comfort cab bhej'
+  },
+  {
+    id: 'te',
+    label: 'తెలుగు',
+    speechLocale: 'te-IN',
+    sample: 'Naku Jubilee Hills ki cab kavali'
+  }
+];
+
+interface BrowserSpeechRecognitionAlternative {
+  transcript?: string;
+}
+
+interface BrowserSpeechRecognitionResult {
+  0?: BrowserSpeechRecognitionAlternative;
+}
+
+interface BrowserSpeechRecognitionEvent {
+  results?: ArrayLike<BrowserSpeechRecognitionResult>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+function createWebSpeechRecognition(): BrowserSpeechRecognition | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+  };
+  const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+  return Ctor ? new Ctor() : null;
+}
+
+function pickBestVoice(
+  voices: SpeechSynthesisVoice[],
+  locale: string
+): SpeechSynthesisVoice | undefined {
+  const target = locale.toLowerCase();
+  const localeMatches = voices.filter((v) => v.lang.toLowerCase().startsWith(target));
+  const fallbackMatches = voices.filter((v) => v.lang.toLowerCase().startsWith('en-in'));
+  const pool = localeMatches.length > 0 ? localeMatches : fallbackMatches;
+  if (pool.length === 0) return voices[0];
+
+  const naturalPreferred = pool.find((v) =>
+    /(natural|neural|google|neerja|heera|samantha|female)/i.test(v.name)
+  );
+  return naturalPreferred ?? pool[0];
+}
+
+let activeLiveAudio: HTMLAudioElement | null = null;
+
+function stopAllSpokenAudio(): void {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  try {
+    if (activeLiveAudio) {
+      activeLiveAudio.pause();
+      activeLiveAudio = null;
+    }
+    window.speechSynthesis?.cancel();
+  } catch {
+    // Ignore audio stop errors
+  }
+}
+
+function speakText(
+  text: string,
+  locale: string,
+  onSpeakingChange?: (speaking: boolean) => void,
+  audioBase64Wav?: string
+): void {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  stopAllSpokenAudio();
+
+  if (audioBase64Wav && typeof Audio !== 'undefined') {
+    try {
+      const player = new Audio(`data:audio/wav;base64,${audioBase64Wav}`);
+      activeLiveAudio = player;
+      player.onplay = () => onSpeakingChange?.(true);
+      player.onended = () => onSpeakingChange?.(false);
+      player.onerror = () => {
+        onSpeakingChange?.(false);
+        speakText(text, locale, onSpeakingChange);
+      };
+      void player.play().catch(() => {
+        onSpeakingChange?.(false);
+        speakText(text, locale, onSpeakingChange);
+      });
+      return;
+    } catch {
+      // Fall back to speechSynthesis cleanly
+    }
+  }
+
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = locale;
+    utterance.rate = 0.99;
+    utterance.pitch = 1.03;
+    const match = pickBestVoice(synth.getVoices(), locale);
+    if (match) utterance.voice = match;
+    utterance.onstart = () => onSpeakingChange?.(true);
+    utterance.onend = () => onSpeakingChange?.(false);
+    utterance.onerror = () => onSpeakingChange?.(false);
+    synth.speak(utterance);
+  } catch {
+    onSpeakingChange?.(false);
+  }
+}
+
+export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const { theme } = useTheme();
+  const { openSafetySheet } = useSafetySheet();
+
+  const [open, setOpen] = useState(false);
+  const [language, setLanguage] = useState<ConciergeLanguage>('en');
+  const [voiceName, setVoiceName] = useState<ConciergeVoiceName>('Zephyr');
+  const [pickupHint, setPickupHint] = useState('Mindspace Gate 4, HITEC City');
+  const [modeHint, setModeHint] = useState<'solo' | 'pool' | 'reserve'>('solo');
+  const [inputText, setInputText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceSpeak, setVoiceSpeak] = useState(true);
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
+  const [liveAudioActive, setLiveAudioActive] = useState(false);
+  const [statusNote, setStatusNote] = useState('');
+  const [turns, setTurns] = useState<ChatTurn[]>([
+    {
+      id: 'welcome',
+      role: 'saathi',
+      text: "Hey — I'm Saathi, right here with you. Tell me where you're heading or talk to me anytime on your ride.",
+      displayText:
+        "Hey — I'm Saathi, right here with you. Tell me where you're heading or talk to me anytime on your ride."
+    }
+  ]);
+
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const scrollRef = useRef<ScrollView | null>(null);
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopStreamReveal = useCallback(() => {
+    if (streamTimerRef.current) {
+      clearInterval(streamTimerRef.current);
+      streamTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopStreamReveal, [stopStreamReveal]);
+
+  useEffect(() => {
+    if (!open || geminiConfigured !== null) return;
+    let cancelled = false;
+    try {
+      const apiUrl = getApiUrl();
+      void fetch(`${apiUrl}/api/v1/concierge/status`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { geminiConfigured?: boolean } | null) => {
+          if (!cancelled && data && typeof data.geminiConfigured === 'boolean') {
+            setGeminiConfigured(data.geminiConfigured);
+          }
+        })
+        .catch(() => undefined);
+    } catch {
+      // Ignore if API URL not configured in isolated unit environment
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [geminiConfigured, open]);
+
+  const openConcierge = useCallback((options?: ConciergeOpenOptions) => {
+    if (options?.pickupLabel) setPickupHint(options.pickupLabel);
+    if (options?.modeHint) setModeHint(options.modeHint);
+    hapticLight();
+    setOpen(true);
+  }, []);
+
+  const closeConcierge = useCallback(() => {
+    stopStreamReveal();
+    recognitionRef.current?.stop();
+    setListening(false);
+    setSpeaking(false);
+    stopAllSpokenAudio();
+    setOpen(false);
+  }, [stopStreamReveal]);
+
+  const streamRevealTurn = useCallback(
+    (turnId: string, fullText: string) => {
+      stopStreamReveal();
+      const words = fullText.split(/\s+/);
+      if (words.length <= 3) {
+        setTurns((prev) =>
+          prev.map((t) => (t.id === turnId ? { ...t, displayText: fullText } : t))
+        );
+        return;
+      }
+
+      let cursor = 2;
+      streamTimerRef.current = setInterval(() => {
+        cursor = Math.min(words.length, cursor + 2);
+        const partial = words.slice(0, cursor).join(' ');
+        setTurns((prev) =>
+          prev.map((t) => (t.id === turnId ? { ...t, displayText: partial } : t))
+        );
+        if (cursor >= words.length) {
+          stopStreamReveal();
+        }
+      }, 28);
+    },
+    [stopStreamReveal]
+  );
+
+  const sendMessage = useCallback(
+    async (rawText: string) => {
+      const trimmed = rawText.trim();
+      if (!trimmed || sending) return;
+      stopStreamReveal();
+      setInputText('');
+      setStatusNote('');
+      hapticSelection();
+
+      const recentHistory = turns
+        .filter((t) => t.id !== 'welcome')
+        .slice(-8)
+        .map((t) => ({
+          role: t.role === 'user' ? ('user' as const) : ('model' as const),
+          text: t.text
+        }));
+
+      const userTurn: ChatTurn = {
+        id: `u-${Date.now().toString(36)}`,
+        role: 'user',
+        text: trimmed,
+        displayText: trimmed
+      };
+      setTurns((prev) => [...prev, userTurn]);
+      setSending(true);
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
+
+      try {
+        const apiUrl = getApiUrl();
+        const res = await fetch(`${apiUrl}/api/v1/concierge/message`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: trimmed,
+            preferredLanguage: language,
+            voiceName,
+            pickupHint,
+            modeHint,
+            history: recentHistory,
+            wantAudio: voiceSpeak
+          })
+        });
+        if (!res.ok) {
+          throw new Error(`Concierge returned HTTP ${res.status}`);
+        }
+        const json = (await res.json()) as unknown;
+        const parsed = ConciergeResponseSchema.parse(json);
+
+        setLanguage(parsed.detectedLanguage);
+        setGeminiConfigured(parsed.provider === 'gemini');
+        if (parsed.audioBase64Wav) {
+          setLiveAudioActive(true);
+        }
+
+        const turnId = `a-${Date.now().toString(36)}`;
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: turnId,
+            role: 'saathi',
+            text: parsed.replyText,
+            displayText: parsed.replyText.split(/\s+/).slice(0, 2).join(' '),
+            audioBase64Wav: parsed.audioBase64Wav,
+            response: parsed
+          }
+        ]);
+        streamRevealTurn(turnId, parsed.replyText);
+
+        if (voiceSpeak) {
+          speakText(parsed.replyText, parsed.speechLocale, setSpeaking, parsed.audioBase64Wav);
+        }
+        if (parsed.intent === 'safety_help') {
+          hapticSuccess();
+        }
+      } catch (err) {
+        setStatusNote(
+          err instanceof Error
+            ? `Could not reach Saathi API (${err.message}). Verify local API on port 3000.`
+            : 'Could not reach Saathi API.'
+        );
+      } finally {
+        setSending(false);
+        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 90);
+      }
+    },
+    [language, modeHint, pickupHint, sending, stopStreamReveal, streamRevealTurn, turns, voiceName, voiceSpeak]
+  );
+
+  const toggleVoiceCapture = useCallback(() => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    const recognition = createWebSpeechRecognition();
+    if (!recognition) {
+      setStatusNote('Microphone capture unavailable in this browser — type or tap any prompt below.');
+      return;
+    }
+
+    const activeLang = LANGUAGE_CHIPS.find((c) => c.id === language) ?? LANGUAGE_CHIPS[0]!;
+    recognition.lang = activeLang.speechLocale;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? '';
+      if (transcript) {
+        void sendMessage(transcript);
+      }
+    };
+    recognition.onerror = () => {
+      setListening(false);
+      setStatusNote('Microphone blocked or idle — type or tap a suggestion below.');
+    };
+    recognition.onend = () => {
+      setListening(false);
+    };
+
+    try {
+      recognitionRef.current = recognition;
+      setStatusNote('');
+      setListening(true);
+      hapticSelection();
+      recognition.start();
+    } catch {
+      setListening(false);
+      setStatusNote('Unable to start voice capture on this browser.');
+    }
+  }, [language, listening, sendMessage]);
+
+  const handleConfirmDraft = useCallback(
+    (response: ConciergeResponse, draft: ConciergeBookingDraft) => {
+      hapticSuccess();
+      closeConcierge();
+      if (response.intent === 'open_pool' || draft.rideOption === 'pool') {
+        router.push({
+          pathname: '/ride-share',
+          params: { destination: draft.destinationLabel }
+        });
+        return;
+      }
+      if (response.intent === 'schedule_ride') {
+        router.push({
+          pathname: '/schedule-ride',
+          params: {
+            pickup: draft.pickupLabel,
+            destination: draft.destinationLabel,
+            rideOption: draft.rideOption
+          }
+        });
+        return;
+      }
+      router.push({
+        pathname: '/ride-options',
+        params: {
+          destination: draft.destinationLabel,
+          pickupLabel: draft.pickupLabel,
+          lat: String(draft.destinationLat),
+          lon: String(draft.destinationLng),
+          safeStep: draft.safeStepWait ? '1' : '0',
+          privacyDrop: draft.privacyDrop ? '1' : '0',
+          vibe: draft.vibePreset,
+          tier: draft.rideOption
+        }
+      });
+    },
+    [closeConcierge, router]
+  );
+
+  const selectedChip = useMemo(
+    () => LANGUAGE_CHIPS.find((c) => c.id === language) ?? LANGUAGE_CHIPS[0]!,
+    [language]
+  );
+
+  const latestTurn = turns[turns.length - 1];
+  const activeSuggestions =
+    latestTurn?.role === 'saathi' && latestTurn.response?.suggestions?.length
+      ? latestTurn.response.suggestions
+      : [selectedChip.sample];
+
+  const liveActivityLabel = listening
+    ? 'Listening...'
+    : sending
+      ? 'Thinking...'
+      : speaking
+        ? `${voiceName} Speaking...`
+        : liveAudioActive
+          ? `Gemini 3.8 Live · ${voiceName}`
+          : geminiConfigured
+            ? `Gemini Live Ready · ${voiceName}`
+            : 'Multilingual AI';
+
+  const contextValue = useMemo<ConciergeSheetContextValue>(
+    () => ({ openConcierge, closeConcierge }),
+    [openConcierge, closeConcierge]
+  );
+
+  return (
+    <ConciergeSheetContext.Provider value={contextValue}>
+      {children}
+
+      <AppleBottomSheet visible={open} onClose={closeConcierge} maxHeight={640}>
+        <View style={styles.sheetWrap}>
+          {/* Gemini Aura Header */}
+          <View style={styles.headerRow}>
+            <View style={styles.titleBlock}>
+              <View style={styles.titleLine}>
+                <Pulse>
+                  <View
+                    style={[
+                      styles.sparkOrb,
+                      {
+                        backgroundColor: listening
+                          ? theme.color.sosSoft
+                          : theme.color.primarySoft,
+                        borderColor: listening
+                          ? theme.color.sosBorder
+                          : theme.color.primaryBorder
+                      }
+                    ]}
+                  >
+                    <Sparkles
+                      size={15}
+                      color={listening ? theme.color.sosSubtext : theme.color.indigo}
+                    />
+                  </View>
+                </Pulse>
+                <Text
+                  style={[styles.title, { color: theme.color.ink, fontFamily: theme.font.bold }]}
+                >
+                  Saathi AI
+                </Text>
+                <View
+                  style={[
+                    styles.providerPill,
+                    {
+                      backgroundColor: geminiConfigured
+                        ? theme.color.safeSoft
+                        : theme.color.surfaceElevated,
+                      borderColor: geminiConfigured ? theme.color.safeBorder : theme.color.border
+                    }
+                  ]}
+                >
+                  <BreathingDot
+                    color={
+                      listening
+                        ? theme.color.sos
+                        : geminiConfigured
+                          ? theme.color.safe
+                          : theme.color.indigo
+                    }
+                    size={6}
+                  />
+                  <Text
+                    style={[
+                      styles.providerText,
+                      {
+                        color: geminiConfigured ? theme.color.safe : theme.color.textSecondary,
+                        fontFamily: theme.font.semibold
+                      }
+                    ]}
+                  >
+                    {liveActivityLabel}
+                  </Text>
+                </View>
+              </View>
+              <Text
+                style={[styles.subtitle, { color: theme.color.muted, fontFamily: theme.font.regular }]}
+              >
+                Speak or refine naturally · English, हिंदी, ਪੰਜਾਬੀ, हरियाणवी, తెలుగు
+              </Text>
+            </View>
+
+            <View style={styles.headerActions}>
+              <SpringPressable
+                onPress={() => {
+                  const next = !voiceSpeak;
+                  setVoiceSpeak(next);
+                  if (!next) {
+                    stopAllSpokenAudio();
+                    setSpeaking(false);
+                  }
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={voiceSpeak ? 'Mute voice replies' : 'Enable voice replies'}
+                style={[
+                  styles.iconCircle,
+                  { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
+                ]}
+              >
+                {voiceSpeak ? (
+                  <Volume2 size={16} color={theme.color.ink} />
+                ) : (
+                  <VolumeX size={16} color={theme.color.muted} />
+                )}
+              </SpringPressable>
+              <SpringPressable
+                onPress={closeConcierge}
+                accessibilityRole="button"
+                accessibilityLabel="Close Saathi concierge"
+                style={[
+                  styles.iconCircle,
+                  { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
+                ]}
+              >
+                <X size={16} color={theme.color.ink} />
+              </SpringPressable>
+            </View>
+          </View>
+
+          {/* Language + Female Voice Switcher */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.langRow}
+          >
+            {LANGUAGE_CHIPS.map((chip) => {
+              const active = language === chip.id;
+              return (
+                <SpringPressable
+                  key={chip.id}
+                  haptic="selection"
+                  onPress={() => setLanguage(chip.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.langPill,
+                    {
+                      backgroundColor: active ? theme.color.ctaBg : theme.color.surfaceRaised,
+                      borderColor: active ? theme.color.ctaBg : theme.color.border
+                    }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.langPillText,
+                      {
+                        color: active ? theme.color.ctaText : theme.color.textSecondary,
+                        fontFamily: theme.font.semibold
+                      }
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                </SpringPressable>
+              );
+            })}
+
+            {VOICE_PERSONAS.map((persona) => {
+              const active = voiceName === persona.id;
+              return (
+                <SpringPressable
+                  key={persona.id}
+                  haptic="selection"
+                  onPress={() => setVoiceName(persona.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.langPill,
+                    {
+                      backgroundColor: active ? theme.color.primarySoft : theme.color.surfaceRaised,
+                      borderColor: active ? theme.color.primaryBorder : theme.color.border
+                    }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.langPillText,
+                      {
+                        color: active ? theme.color.indigo : theme.color.muted,
+                        fontFamily: theme.font.semibold
+                      }
+                    ]}
+                  >
+                    {persona.label}
+                  </Text>
+                </SpringPressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* Conversational Turns */}
+          <ScrollView
+            ref={scrollRef}
+            style={styles.chatScroll}
+            contentContainerStyle={styles.chatContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {turns.map((turn) => {
+              const isUser = turn.role === 'user';
+              const res = turn.response;
+              const draft = res?.bookingDraft ?? null;
+
+              return (
+                <View key={turn.id} style={styles.turnBlock}>
+                  <View
+                    style={[
+                      styles.bubble,
+                      isUser ? styles.userBubble : styles.saathiBubble,
+                      {
+                        backgroundColor: isUser
+                          ? theme.color.ctaBg
+                          : theme.color.surfaceElevated,
+                        borderColor: isUser ? theme.color.ctaBg : theme.color.border,
+                        borderTopColor: !isUser ? theme.color.glassSpecular : theme.color.ctaBg
+                      }
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.bubbleText,
+                        {
+                          color: isUser ? theme.color.ctaText : theme.color.ink,
+                          fontFamily: isUser ? theme.font.semibold : theme.font.regular
+                        }
+                      ]}
+                    >
+                      {turn.displayText ?? turn.text}
+                    </Text>
+
+                    {!isUser && res ? (
+                      <SpringPressable
+                        onPress={() =>
+                          speakText(turn.text, res.speechLocale, setSpeaking, turn.audioBase64Wav)
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel="Play spoken reply"
+                        style={styles.replayBtn}
+                      >
+                        <Volume2 size={12} color={theme.color.muted} />
+                        <Text style={[styles.replayText, { color: theme.color.muted }]}>
+                          {turn.audioBase64Wav ? 'Gemini Voice' : 'Listen'}
+                        </Text>
+                      </SpringPressable>
+                    ) : null}
+                  </View>
+
+                  {res?.intent === 'safety_help' ? (
+                    <View
+                      style={[
+                        styles.actionCard,
+                        { backgroundColor: theme.color.sosSoft, borderColor: theme.color.sosBorder }
+                      ]}
+                    >
+                      <View style={styles.actionCardHead}>
+                        <ShieldAlert size={15} color={theme.color.sosSubtext} />
+                        <Text
+                          style={[
+                            styles.actionCardTitle,
+                            { color: theme.color.sosSubtext, fontFamily: theme.font.bold }
+                          ]}
+                        >
+                          Safety Shield Ready (Manual Control)
+                        </Text>
+                      </View>
+                      {res.safetyEscalationNotice ? (
+                        <Text
+                          style={[
+                            styles.actionCardSub,
+                            { color: theme.color.textSecondary, fontFamily: theme.font.regular }
+                          ]}
+                        >
+                          {res.safetyEscalationNotice}
+                        </Text>
+                      ) : null}
+                      <SpringPressable
+                        onPress={() => {
+                          closeConcierge();
+                          openSafetySheet();
+                        }}
+                        accessibilityRole="button"
+                        style={[styles.confirmBtn, { backgroundColor: theme.color.sos }]}
+                      >
+                        <Text
+                          style={[
+                            styles.confirmBtnText,
+                            { color: '#FFFFFF', fontFamily: theme.font.bold }
+                          ]}
+                        >
+                          Open Hold-to-SOS Safety Shield →
+                        </Text>
+                      </SpringPressable>
+                    </View>
+                  ) : null}
+
+                  {res && draft ? (
+                    <View
+                      style={[
+                        styles.actionCard,
+                        {
+                          backgroundColor: theme.color.surfaceRaised,
+                          borderColor: theme.color.safeBorder,
+                          borderTopColor: theme.color.glassSpecular
+                        }
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.draftRoute,
+                          { color: theme.color.ink, fontFamily: theme.font.bold }
+                        ]}
+                      >
+                        {draft.pickupLabel} → {draft.destinationLabel}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.actionCardSub,
+                          { color: theme.color.textSecondary, fontFamily: theme.font.regular }
+                        ]}
+                      >
+                        {draft.rideOption === 'pool'
+                          ? 'Women Corporate Pool'
+                          : draft.rideOption === 'peer'
+                            ? 'Verified Peer Lift'
+                            : draft.rideOption === 'comfort'
+                              ? 'HerWay Comfort EV'
+                              : 'HerWay Calm (Women Captain)'}
+                        {draft.safeStepWait ? ' · Safe-Step 90s ON' : ''}
+                        {draft.privacyDrop ? ' · Privacy Drop ±80m' : ''}
+                      </Text>
+
+                      <SpringPressable
+                        onPress={() => handleConfirmDraft(res, draft)}
+                        accessibilityRole="button"
+                        style={[styles.confirmBtn, { backgroundColor: theme.color.ctaBg }]}
+                      >
+                        <Text
+                          style={[
+                            styles.confirmBtnText,
+                            { color: theme.color.ctaText, fontFamily: theme.font.bold }
+                          ]}
+                        >
+                          {res.intent === 'open_pool'
+                            ? 'Browse Corporate Pools'
+                            : res.intent === 'schedule_ride'
+                              ? 'Open Reserve Slot'
+                              : 'Review & Confirm Ride'}
+                        </Text>
+                        <ArrowRight size={15} color={theme.color.ctaText} />
+                      </SpringPressable>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </ScrollView>
+
+          {/* Contextual Follow-Up Suggestion Pills */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.suggestionsRow}
+          >
+            {activeSuggestions.map((prompt) => (
+              <SpringPressable
+                key={prompt}
+                onPress={() => void sendMessage(prompt)}
+                accessibilityRole="button"
+                style={[
+                  styles.suggestionPill,
+                  {
+                    backgroundColor: theme.color.surfaceRaised,
+                    borderColor: theme.color.border
+                  }
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.suggestionText,
+                    { color: theme.color.textSecondary, fontFamily: theme.font.semibold }
+                  ]}
+                >
+                  {prompt}
+                </Text>
+              </SpringPressable>
+            ))}
+          </ScrollView>
+
+          {statusNote ? (
+            <Text
+              style={[
+                styles.statusNote,
+                { color: theme.color.warning, fontFamily: theme.font.semibold }
+              ]}
+            >
+              {statusNote}
+            </Text>
+          ) : null}
+
+          {/* Voice + Input Bar */}
+          <View style={styles.inputRow}>
+            <SpringPressable
+              onPress={toggleVoiceCapture}
+              accessibilityRole="button"
+              accessibilityLabel={listening ? 'Stop voice capture' : 'Speak in your language'}
+              style={[
+                styles.micBtn,
+                {
+                  backgroundColor: listening ? theme.color.sos : theme.color.primarySoft,
+                  borderColor: listening ? theme.color.sos : theme.color.primaryBorder
+                }
+              ]}
+            >
+              {listening ? (
+                <MicOff size={18} color="#FFFFFF" />
+              ) : (
+                <Mic size={18} color={theme.color.indigo} />
+              )}
+            </SpringPressable>
+
+            <TextInput
+              value={inputText}
+              onChangeText={setInputText}
+              placeholder={
+                listening
+                  ? `Listening (${selectedChip.label})...`
+                  : `Ask or refine in ${selectedChip.label}...`
+              }
+              placeholderTextColor={theme.color.muted}
+              onSubmitEditing={() => void sendMessage(inputText)}
+              returnKeyType="send"
+              style={[
+                styles.inputBox,
+                {
+                  backgroundColor: theme.color.surfaceRaised,
+                  borderColor: theme.color.border,
+                  color: theme.color.ink,
+                  fontFamily: theme.font.regular
+                },
+                WEB_INPUT_RESET
+              ]}
+            />
+
+            <SpringPressable
+              onPress={() => void sendMessage(inputText)}
+              disabled={sending || !inputText.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="Send prompt to Saathi AI"
+              style={[
+                styles.sendBtn,
+                {
+                  backgroundColor: theme.color.ctaBg,
+                  opacity: sending || !inputText.trim() ? 0.45 : 1
+                }
+              ]}
+            >
+              {sending ? (
+                <ActivityIndicator size="small" color={theme.color.ctaText} />
+              ) : (
+                <Send size={16} color={theme.color.ctaText} />
+              )}
+            </SpringPressable>
+          </View>
+        </View>
+      </AppleBottomSheet>
+    </ConciergeSheetContext.Provider>
+  );
+}
+
+export function useConciergeSheet(): ConciergeSheetContextValue {
+  return useContext(ConciergeSheetContext);
+}
+
+const styles = StyleSheet.create({
+  sheetWrap: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    gap: 10
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10
+  },
+  titleBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4
+  },
+  titleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap'
+  },
+  sparkOrb: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  title: {
+    fontSize: 18.5,
+    letterSpacing: -0.35
+  },
+  providerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5
+  },
+  providerText: {
+    fontSize: 10.5
+  },
+  subtitle: {
+    fontSize: 12
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  iconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  langRow: {
+    gap: 7,
+    paddingVertical: 2
+  },
+  langPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6
+  },
+  langPillText: {
+    fontSize: 12
+  },
+  chatScroll: {
+    maxHeight: 255
+  },
+  chatContent: {
+    gap: 10,
+    paddingVertical: 4
+  },
+  turnBlock: {
+    gap: 8
+  },
+  bubble: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    maxWidth: '90%',
+    gap: 6
+  },
+  userBubble: {
+    alignSelf: 'flex-end'
+  },
+  saathiBubble: {
+    alignSelf: 'flex-start'
+  },
+  bubbleText: {
+    fontSize: 14,
+    lineHeight: 20
+  },
+  replayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    paddingTop: 2
+  },
+  replayText: {
+    fontSize: 11
+  },
+  actionCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 13,
+    gap: 8
+  },
+  actionCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  actionCardTitle: {
+    fontSize: 13
+  },
+  draftRoute: {
+    fontSize: 14.5,
+    letterSpacing: -0.2
+  },
+  actionCardSub: {
+    fontSize: 12,
+    lineHeight: 17
+  },
+  confirmBtn: {
+    height: 44,
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14
+  },
+  confirmBtnText: {
+    fontSize: 13.5
+  },
+  suggestionsRow: {
+    gap: 7,
+    paddingVertical: 2
+  },
+  suggestionPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 7
+  },
+  suggestionText: {
+    fontSize: 11.5
+  },
+  statusNote: {
+    fontSize: 11.5
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  micBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  inputBox: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 13.5
+  },
+  sendBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center'
+  }
+});

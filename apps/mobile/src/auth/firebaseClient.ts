@@ -14,6 +14,7 @@ import {
   type UserCredential
 } from 'firebase/auth';
 import { getFirebaseAuth, isFirebaseConfigured } from '../firebase/client';
+import { readFirebaseIdToken, saveFirebaseIdToken } from './session';
 
 export interface PhoneOtpSession {
   confirm(code: string): Promise<{ user: { getIdToken(): Promise<string> } }>;
@@ -180,6 +181,24 @@ export async function signInWithEmailAccount(
   return signInWithEmailAndPassword(auth, email.trim(), password);
 }
 
+export async function getFreshFirebaseIdToken(): Promise<string | null> {
+  if (isFirebaseConfigured()) {
+    try {
+      const currentUser = getFirebaseAuth().currentUser;
+      if (currentUser) {
+        const freshToken = await currentUser.getIdToken();
+        if (freshToken) {
+          await saveFirebaseIdToken(freshToken);
+          return freshToken;
+        }
+      }
+    } catch {
+      // Fall back to persisted session token if offline or refresh unavailable
+    }
+  }
+  return readFirebaseIdToken();
+}
+
 export async function createEmailAccount(
   email: string,
   password: string,
@@ -297,6 +316,52 @@ function resetWebRecaptcha(containerId: string): void {
       container.innerHTML = '';
     }
   }
+}
+
+const DISPLAY_NAME_KEY_PREFIX = 'herway_display_name_';
+const displayNameListeners = new Set<() => void>();
+
+export function subscribeStoredDisplayName(listener: () => void): () => void {
+  displayNameListeners.add(listener);
+  return () => {
+    displayNameListeners.delete(listener);
+  };
+}
+
+export function getStoredDisplayName(uid: string | undefined): string {
+  if (!uid || typeof window === 'undefined' || !window.localStorage) return '';
+  try {
+    return (window.localStorage.getItem(`${DISPLAY_NAME_KEY_PREFIX}${uid}`) ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export async function updateAuthDisplayName(rawName: string): Promise<string> {
+  const cleaned = rawName.trim().replace(/\s+/g, ' ');
+  if (cleaned.length < 2) {
+    throw new Error('Enter your full name (at least 2 characters).');
+  }
+  const auth = isFirebaseConfigured() ? getFirebaseAuth() : null;
+  const currentUser = auth?.currentUser ?? null;
+  if (currentUser) {
+    try {
+      await updateProfile(currentUser, { displayName: cleaned });
+    } catch {
+      // Keep local display-name override even if network update fails
+    }
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(`${DISPLAY_NAME_KEY_PREFIX}${currentUser.uid}`, cleaned);
+      } catch {
+        // Ignore storage write error
+      }
+    }
+  }
+  for (const listener of displayNameListeners) {
+    listener();
+  }
+  return cleaned;
 }
 
 export function createFirebaseOtpProvider(recaptchaContainerId?: string): PhoneOtpProvider {

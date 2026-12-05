@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   Linking,
@@ -20,7 +20,8 @@ import {
   Siren,
   TriangleAlert
 } from 'lucide-react-native';
-import { theme } from '../src/theme';
+import { useTheme } from '../src/context/ThemeContext';
+import type { AppTheme } from '../src/theme';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
@@ -28,6 +29,8 @@ import { createSOSCase, resolveSOSCase } from '../src/firebase/sos';
 import { useIdentity } from '../src/firebase/useIdentity';
 
 export default function SafetyScreen() {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const identity = useIdentity();
   const [sosNote, setSosNote] = useState('');
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
@@ -306,7 +309,8 @@ export default function SafetyScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.color.surface },
   scroll: { width: '100%' },
   content: {
@@ -529,4 +533,5 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.semibold
   },
   pressed: { opacity: 0.86 }
-});
+  });
+}

@@ -224,3 +224,70 @@ export const OpenStreetMapPlaceSchema = z.object({
   type: z.string().max(80).optional()
 });
 export type OpenStreetMapPlace = z.infer<typeof OpenStreetMapPlaceSchema>;
+
+export const EmailAuthSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address.'),
+  password: z.string().min(6, 'Password must be at least 6 characters.')
+});
+export type EmailAuthInput = z.infer<typeof EmailAuthSchema>;
+
+export const ConciergeLanguageSchema = z.enum(['en', 'hi', 'pa', 'hr', 'te']);
+export type ConciergeLanguage = z.infer<typeof ConciergeLanguageSchema>;
+
+export const ConciergeVoiceNameSchema = z.enum(['Zephyr', 'Aoede', 'Leda']);
+export type ConciergeVoiceName = z.infer<typeof ConciergeVoiceNameSchema>;
+
+export const ConciergeHistoryTurnSchema = z.object({
+  role: z.enum(['user', 'model']),
+  text: z.string().trim().min(1).max(600)
+});
+export type ConciergeHistoryTurn = z.infer<typeof ConciergeHistoryTurnSchema>;
+
+export const ConciergeRequestSchema = z
+  .object({
+    message: z.string().trim().min(1).max(600),
+    preferredLanguage: ConciergeLanguageSchema.optional(),
+    voiceName: ConciergeVoiceNameSchema.optional(),
+    pickupHint: z.string().trim().min(1).max(160).optional(),
+    modeHint: z.enum(['solo', 'pool', 'reserve']).optional(),
+    history: z.array(ConciergeHistoryTurnSchema).max(12).optional(),
+    wantAudio: z.boolean().optional()
+  })
+  .strict();
+export type ConciergeRequest = z.infer<typeof ConciergeRequestSchema>;
+
+export const ConciergeIntentActionSchema = z.enum([
+  'book_ride',
+  'open_pool',
+  'schedule_ride',
+  'safety_help',
+  'info'
+]);
+
+export const ConciergeBookingDraftSchema = z.object({
+  pickupLabel: z.string().trim().min(2).max(160),
+  destinationLabel: z.string().trim().min(2).max(160),
+  destinationLat: z.number().min(-90).max(90),
+  destinationLng: z.number().min(-180).max(180),
+  rideOption: z.enum(['peer', 'calm', 'comfort', 'pool']).default('calm'),
+  safeStepWait: z.boolean().default(true),
+  privacyDrop: z.boolean().default(true),
+  vibePreset: z.enum(['quiet', 'cool', 'calm']).default('quiet')
+});
+export type ConciergeBookingDraft = z.infer<typeof ConciergeBookingDraftSchema>;
+
+export const ConciergeResponseSchema = z.object({
+  provider: z.enum(['gemini', 'fallback']),
+  model: z.string().min(1).max(80),
+  liveAudioModel: z.string().min(1).max(80).optional(),
+  voiceName: ConciergeVoiceNameSchema.optional(),
+  audioBase64Wav: z.string().max(1_800_000).optional(),
+  detectedLanguage: ConciergeLanguageSchema,
+  replyText: z.string().trim().min(1).max(600),
+  speechLocale: z.enum(['en-IN', 'hi-IN', 'pa-IN', 'te-IN']),
+  intent: ConciergeIntentActionSchema,
+  bookingDraft: ConciergeBookingDraftSchema.nullable(),
+  suggestions: z.array(z.string().trim().min(1).max(60)).max(3).optional(),
+  safetyEscalationNotice: z.string().trim().max(240).optional()
+});
+export type ConciergeResponse = z.infer<typeof ConciergeResponseSchema>;

@@ -1,25 +1,41 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextStyle,
+  type ViewStyle
+} from 'react-native';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
-  CarFront,
-  Info,
-  Leaf,
-  Star,
-  Sparkles,
-  Users,
-  Zap
+  CheckCircle2,
+  Headphones,
+  Lightbulb,
+  MapPin,
+  Maximize2,
+  MessageSquarePlus,
+  Minimize2,
+  Users
 } from 'lucide-react-native';
+import { SAFE_STEP_GUARDIAN_BONUS_INR, type CabinVibe } from '@herway/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { theme } from '../src/theme';
-import { ScreenHeader } from '../src/components/ScreenHeader';
+import { useTheme } from '../src/context/ThemeContext';
+import { SosShieldButton } from '../src/components/SosShieldButton';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { OpenStreetMap } from '../src/components/OpenStreetMap';
+import { VehicleShowcase } from '../src/components/VehicleShowcase';
+import { hapticLight, hapticSelection, hapticSuccess } from '../src/lib/haptics';
 import { createRide } from '../src/firebase/rides';
 import { useIdentity } from '../src/firebase/useIdentity';
-import { parseRidePoint, sortRideOptions } from '../src/domain/rideOptions';
-import { formatFareBreakdown, quoteFareForRoute } from '../src/domain/fare';
+import { parseRidePoint } from '../src/domain/rideOptions';
+import { quoteFareForRoute } from '../src/domain/fare';
 import {
   fetchOsrmRoute,
   formatDistanceKm,
@@ -29,62 +45,91 @@ import {
 
 export const rideOptions = [
   {
+    id: 'peer',
+    title: 'Verified Peer Lift',
+    badge: 'Corp + Gov ID',
+    eta: 5
+  },
+  {
     id: 'calm',
     title: 'HerWay Calm',
-    detail: 'Standard ride preview · demo flow',
-    eta: 4,
-    Icon: Leaf
+    badge: 'Women Captain',
+    eta: 3
   },
   {
     id: 'comfort',
     title: 'HerWay Comfort',
-    detail: 'More room · demo flow',
-    eta: 6,
-    Icon: Star
-  },
-  {
-    id: 'quick',
-    title: 'Quick ride',
-    detail: 'Quick option preview · demo flow',
-    eta: 8,
-    Icon: Zap
+    badge: 'Executive EV',
+    eta: 5
   }
 ] as const;
 
-type TierId = (typeof rideOptions)[number]['id'];
+type OptionId = (typeof rideOptions)[number]['id'];
+
+const WEB_INPUT_RESET: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
 
 const DEFAULT_PICKUP = { lat: 17.4435, lng: 78.3772 };
 
-function parseTier(raw: string | undefined): TierId {
-  if (raw === 'comfort' || raw === 'quick') return raw;
+function parseInitialSelection(raw: string | undefined): OptionId {
+  if (raw === 'comfort' || raw === 'peer') return raw;
+  if (raw === 'pool') return 'peer';
   return 'calm';
+}
+
+function formatDropoffClock(durationMin: number): string {
+  const arrival = new Date(Date.now() + Math.max(1, Math.round(durationMin)) * 60_000);
+  return arrival.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 export default function RideOptionsScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
+  const identity = useIdentity();
+
   const params = useLocalSearchParams<{
     destination?: string;
     lat?: string;
     lon?: string;
+    pickupLabel?: string;
     pickupLat?: string;
     pickupLon?: string;
     pickupMode?: string;
     tier?: string;
+    safeStep?: string;
+    privacyDrop?: string;
+    vibe?: string;
+    notifyFamily?: string;
+    note?: string;
   }>();
 
-  const [selected, setSelected] = useState<TierId>(() => parseTier(params.tier));
-  const [sort, setSort] = useState<'recommended' | 'price'>('recommended');
-  const [seats, setSeats] = useState(1);
-  const [note, setNote] = useState('');
+  const initialNote = typeof params.note === 'string' ? params.note.trim().slice(0, 120) : '';
+  const [selected, setSelected] = useState<OptionId>(() => parseInitialSelection(params.tier));
+  const [safeStepWait, setSafeStepWait] = useState(() =>
+    params.safeStep === '1'
+      ? true
+      : params.safeStep === '0'
+        ? false
+        : new Date().getHours() >= 19 || new Date().getHours() < 6
+  );
+  const [vibePreset, setVibePreset] = useState<CabinVibe>(() =>
+    params.vibe === 'cool' || params.vibe === 'calm' ? params.vibe : 'quiet'
+  );
+  const privacyDropEnabled = params.privacyDrop === '1';
+  const notifyFamilyEnabled = params.notifyFamily === '1';
+  const [note, setNote] = useState(initialNote);
+  const [showNoteInput, setShowNoteInput] = useState(Boolean(initialNote));
+  const [mapExpanded, setMapExpanded] = useState(false);
   const [route, setRoute] = useState<OsrmRouteResult | null>(null);
   const [loadingRoute, setLoadingRoute] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const identity = useIdentity();
 
   useEffect(() => {
     if (params.tier) {
-      setSelected(parseTier(params.tier));
+      setSelected(parseInitialSelection(params.tier));
     }
   }, [params.tier]);
 
@@ -93,14 +138,15 @@ export default function RideOptionsScreen() {
     () => parseRidePoint(params.pickupLat, params.pickupLon),
     [params.pickupLat, params.pickupLon]
   );
-  const hasCurrentPickup = params.pickupMode === 'current' && currentPickupPoint !== null;
-  const pickupPoint =
-    params.pickupMode === 'current' && currentPickupPoint ? currentPickupPoint : DEFAULT_PICKUP;
-
-  const dropoffPoint = useMemo(() => {
-    return parseRidePoint(params.lat, params.lon);
-  }, [params.lat, params.lon]);
-  const pickupLabel = hasCurrentPickup ? 'Current location' : 'HITEC City Gate 2';
+  const customPickupLabel =
+    typeof params.pickupLabel === 'string' && params.pickupLabel.trim().length > 0
+      ? params.pickupLabel.trim()
+      : '';
+  const hasCurrentPickup =
+    (params.pickupMode === 'current' || Boolean(customPickupLabel)) && currentPickupPoint !== null;
+  const pickupPoint = hasCurrentPickup && currentPickupPoint ? currentPickupPoint : DEFAULT_PICKUP;
+  const dropoffPoint = useMemo(() => parseRidePoint(params.lat, params.lon), [params.lat, params.lon]);
+  const pickupLabel = customPickupLabel || (hasCurrentPickup ? 'Current location' : 'HITEC City');
 
   useEffect(() => {
     if (!dropoffPoint) {
@@ -124,60 +170,87 @@ export default function RideOptionsScreen() {
     return () => controller.abort();
   }, [dropoffPoint, pickupPoint]);
 
-  const quotes = useMemo(
-    () =>
-      Object.fromEntries(
-        rideOptions.map((option) => [
-          option.id,
-          quoteFareForRoute(option.id, route, pickupPoint, dropoffPoint ?? pickupPoint)
-        ])
-      ) as Record<TierId, ReturnType<typeof quoteFareForRoute>>,
-    [dropoffPoint, pickupPoint, route]
-  );
+  const quotes = useMemo(() => {
+    const dest = dropoffPoint ?? pickupPoint;
+    return {
+      peer: quoteFareForRoute('quick', route, pickupPoint, dest),
+      calm: quoteFareForRoute('calm', route, pickupPoint, dest),
+      comfort: quoteFareForRoute('comfort', route, pickupPoint, dest)
+    };
+  }, [dropoffPoint, pickupPoint, route]);
 
-  const sortedOptions = sortRideOptions(
-    rideOptions.map((option) => ({ ...option, price: quotes[option.id].amount })),
-    sort
-  );
+  const distanceText = route ? formatDistanceKm(route.distanceKm) : '3.0 km';
+  const durationMin = route ? route.durationMin : 6;
+  const etaText = formatEtaMinutes(durationMin);
+  const dropoffClock = formatDropoffClock(durationMin);
 
-  const selectedOption = rideOptions.find((o) => o.id === selected) ?? rideOptions[0];
-  const selectedFare = quotes[selected].amount;
+  const selectedOption = rideOptions.find((o) => o.id === selected) ?? rideOptions[1];
+  const baseFare = Math.round(quotes[selected].amount);
+  const guardianBonus = safeStepWait ? SAFE_STEP_GUARDIAN_BONUS_INR : 0;
+  const selectedFare = baseFare + guardianBonus;
 
-  const onRequestRide = useCallback(async () => {
+  const webGlassStyle =
+    Platform.OS === 'web'
+      ? ({
+          backdropFilter: 'blur(24px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(180%)'
+        } as unknown as ViewStyle)
+      : undefined;
+
+  const handlePrimaryAction = useCallback(async () => {
     if (busy) return;
     setErrorMsg('');
+
     if (!identity.ready) {
       router.push('/auth');
       return;
     }
-    if (destination.length < 3) {
-      setErrorMsg('Go back and pick a destination to request your ride.');
+    if (destination.length < 3 || !dropoffPoint) {
+      setErrorMsg('Select a destination first to confirm your ride.');
       return;
     }
-    if (!dropoffPoint) {
-      setErrorMsg('Choose a destination from the search results or Hyderabad corridors.');
-      return;
-    }
+
     setBusy(true);
     try {
+      const fareQuote =
+        selected === 'comfort'
+          ? quotes.comfort
+          : selected === 'peer'
+            ? quotes.peer
+            : quotes.calm;
+      const trimmedNote = note.trim();
+      const combinedNote =
+        selected === 'peer'
+          ? trimmedNote
+            ? `[Verified Peer Lift] ${trimmedNote}`.slice(0, 200)
+            : 'Verified Peer Lift · Corp + Gov ID driver'
+          : trimmedNote || undefined;
       const rideId = await createRide(
         { uid: identity.uid, displayName: identity.displayName },
         {
           riderName: identity.displayName,
+          riderPhotoURL: identity.photoURL,
           pickup: pickupLabel,
           dropoff: destination,
           pickupPoint,
           dropoffPoint,
           rideCategory: selected === 'comfort' ? 'premium' : 'standard',
-          seats,
+          seats: 1,
           womenOnly: true,
-          note: note.trim() ? note.trim() : undefined,
-          fareQuote: quotes[selected]
+          safeStepWait,
+          privacyDrop: privacyDropEnabled,
+          vibePreset,
+          notifyFamily: notifyFamilyEnabled,
+          note: combinedNote,
+          fareQuote: safeStepWait
+            ? { ...fareQuote, amount: fareQuote.amount + SAFE_STEP_GUARDIAN_BONUS_INR }
+            : fareQuote
         }
       );
+      hapticSuccess();
       router.replace({ pathname: '/trip-live', params: { rideId } });
     } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : 'Could not request ride. Try again.');
+      setErrorMsg(error instanceof Error ? error.message : 'Could not book ride. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -187,32 +260,45 @@ export default function RideOptionsScreen() {
     dropoffPoint,
     identity,
     note,
+    notifyFamilyEnabled,
     pickupLabel,
     pickupPoint,
+    privacyDropEnabled,
     quotes,
     router,
-    seats,
-    selected
+    safeStepWait,
+    selected,
+    vibePreset
   ]);
 
   if (!dropoffPoint) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <View style={[styles.content, styles.destinationGuard]}>
-          <ScreenHeader badge="DESTINATION REQUIRED" />
-          <Text accessibilityRole="header" style={styles.title}>
-            Choose a precise destination
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.color.surface }]}>
+        <View style={styles.emptyState}>
+          <MapPin size={26} color={theme.color.indigo} />
+          <Text
+            style={[styles.emptyTitle, { color: theme.color.ink, fontFamily: theme.font.bold }]}
+          >
+            Where are you heading?
           </Text>
-          <Text style={styles.guardText}>
-            Select a search result or Hyderabad corridor first. We won’t show a route estimate or
-            create a request without a confirmed map location.
+          <Text
+            style={[
+              styles.emptySub,
+              { color: theme.color.textSecondary, fontFamily: theme.font.regular }
+            ]}
+          >
+            Pick a destination in Hyderabad to view live route timing and fare options.
           </Text>
           <SpringPressable
             onPress={() => router.replace('/destination')}
             accessibilityRole="button"
-            style={styles.primaryCta}
+            style={[styles.ctaBtn, { backgroundColor: theme.color.ctaBg, width: '100%' }]}
           >
-            <Text style={styles.primaryCtaText}>Choose destination</Text>
+            <Text
+              style={[styles.ctaText, { color: theme.color.ctaText, fontFamily: theme.font.bold }]}
+            >
+              Choose destination
+            </Text>
           </SpringPressable>
         </View>
       </SafeAreaView>
@@ -220,199 +306,461 @@ export default function RideOptionsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.color.surface }]}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScreenHeader badge="DEMO • NO LIVE DISPATCH" tone="brand" />
+        {/* Top Map Stage */}
+        <View style={[styles.mapStage, { height: mapExpanded ? 440 : 310 }]}>
+          <OpenStreetMap
+            height={mapExpanded ? 440 : 310}
+            pickup={pickupPoint}
+            dropoff={dropoffPoint}
+            privacyDropRadius={privacyDropEnabled}
+            attributionBottomOffset={28}
+            routeCoordinates={route?.coordinates}
+            label={`Route from ${pickupLabel} to ${destination}`}
+          />
 
-        <View style={styles.heroHeader}>
-          <Text accessibilityRole="header" style={styles.title}>
-            Ride options
-          </Text>
-          <View style={styles.verifiedStrip}>
-            <Info size={14} color={theme.color.primary} />
-            <Text style={styles.verifiedStripText}>
-              Women-focused ride preview · no captain assigned automatically
-            </Text>
-          </View>
-                  </View>
+          {/* Floating Glass Top Bar */}
+          <View pointerEvents="box-none" style={styles.topOverlay}>
+            <SpringPressable
+              onPress={() => router.back()}
+              haptic="light"
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+              style={[
+                styles.backCircle,
+                {
+                  backgroundColor: theme.color.glassBg,
+                  borderColor: theme.color.glassBorder,
+                  borderTopColor: theme.color.glassSpecular
+                },
+                webGlassStyle
+              ]}
+            >
+              <ArrowLeft size={19} color={theme.color.ink} />
+            </SpringPressable>
 
-        <View style={styles.tripCard}>
-          <View style={styles.tripHeaderRow}>
-            <Text style={styles.cardEyebrow}>ROUTE + FARE ESTIMATE</Text>
-            {loadingRoute ? (
-              <View style={styles.routeSkeleton} />
-            ) : route ? (
-              <Text style={styles.routeSummary}>
-                {formatDistanceKm(route.distanceKm)} • ~{formatEtaMinutes(route.durationMin)}
-              </Text>
-            ) : (
-              <Text style={styles.routeSummaryMuted}>Estimated distance</Text>
-            )}
-          </View>
-
-          <View style={styles.routeBlock}>
-            <View style={styles.railCol}>
-              <View style={styles.pickupDot} />
-              <View style={styles.railLine} />
-              <View style={styles.dropoffDot} />
-            </View>
-            <View style={styles.routeLabelsCol}>
-              <View>
-                <Text style={styles.microLabel}>PICKUP</Text>
-                <Text numberOfLines={1} style={styles.routeValue}>
-                  {pickupLabel}
-                </Text>
-              </View>
-              <View>
-                <Text style={styles.microLabel}>DROP-OFF</Text>
-                <Text numberOfLines={2} style={styles.routeValue}>
-                  {destination || 'Destination selected'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.mapWrap}>
-            <OpenStreetMap
-              height={168}
-              latitude={dropoffPoint.lat}
-              longitude={dropoffPoint.lng}
-              pickup={pickupPoint}
-              dropoff={dropoffPoint}
-              routeCoordinates={route?.coordinates}
-              label="OpenStreetMap route preview"
-            />
-          </View>
-        </View>
-
-        <View style={styles.sortRow}>
-          {(['recommended', 'price'] as const).map((value) => {
-            const active = sort === value;
-            return (
-              <SpringPressable
-                key={value}
-                onPress={() => setSort(value)}
-                accessibilityRole="button"
-                accessibilityLabel={`Sort by ${value}`}
-                style={[styles.sortChip, active && styles.sortChipActive]}
+            <SpringPressable
+              onPress={() => router.push('/destination')}
+              haptic="light"
+              accessibilityRole="button"
+              accessibilityLabel="Edit destination"
+              style={[
+                styles.routeCapsule,
+                {
+                  backgroundColor: theme.color.glassBg,
+                  borderColor: theme.color.glassBorder,
+                  borderTopColor: theme.color.glassSpecular
+                },
+                webGlassStyle
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[styles.routeText, { color: theme.color.ink, fontFamily: theme.font.semibold }]}
               >
-                <Text style={[styles.sortChipText, active && styles.sortChipTextActive]}>
-                  {value}
-                </Text>
-              </SpringPressable>
-            );
-          })}
-        </View>
+                {pickupLabel} <Text style={{ color: theme.color.muted }}>→</Text> {destination}
+              </Text>
+            </SpringPressable>
 
-        <View style={styles.optionsList}>
-          {sortedOptions.map((option) => {
-            const active = selected === option.id;
-            const Icon = option.Icon;
-            return (
-              <SpringPressable
-                key={option.id}
-                onPress={() => setSelected(option.id)}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: active }}
-                style={({ pressed }) => [
-                  styles.optionCard,
-                  active && styles.optionCardActive,
-                  pressed && styles.pressed
+            <SosShieldButton compact />
+          </View>
+
+          {/* Expand / Collapse 3D Map + Compact Distance & ETA Pill */}
+          <View pointerEvents="box-none" style={styles.mapBottomBadges}>
+            <SpringPressable
+              haptic="selection"
+              onPress={() => setMapExpanded((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel={mapExpanded ? 'Collapse map' : 'Expand 3D map'}
+              style={[
+                styles.expandBtn,
+                {
+                  backgroundColor: theme.color.glassBg,
+                  borderColor: theme.color.glassBorder
+                },
+                webGlassStyle
+              ]}
+            >
+              {mapExpanded ? (
+                <Minimize2 size={13} color={theme.color.ink} />
+              ) : (
+                <Maximize2 size={13} color={theme.color.ink} />
+              )}
+              <Text
+                style={[
+                  styles.etaBadgeText,
+                  { color: theme.color.ink, fontFamily: theme.font.semibold }
                 ]}
               >
-                <View style={[styles.optionIconWrap, active && styles.optionIconWrapActive]}>
-                  <Icon
-                    size={20}
-                    color={active ? theme.color.primary : theme.color.blushMuted}
-                  />
-                </View>
-                <View style={styles.optionCopy}>
-                  <Text style={styles.optionTitle}>{option.title}</Text>
-                  <View style={styles.optionDetailRow}>
-                    <Sparkles size={12} color={theme.color.muted} />
-                    <Text style={styles.optionDetail}>{option.detail}</Text>
-                  </View>
-                </View>
-                <View style={styles.optionPriceWrap}>
-                  <Text style={[styles.optionPrice, active && styles.optionPriceActive]}>
-                    ₹{option.price}
-                  </Text>
-                  <Text style={styles.optionFareFormula} numberOfLines={2}>
-                    {formatFareBreakdown(quotes[option.id])}
-                  </Text>
-                </View>
-              </SpringPressable>
-            );
-          })}
+                {mapExpanded ? 'Compact' : '3D Route'}
+              </Text>
+            </SpringPressable>
+
+            <View
+              pointerEvents="none"
+              style={[
+                styles.etaBadgeInline,
+                {
+                  backgroundColor: theme.color.glassBg,
+                  borderColor: theme.color.glassBorder
+                },
+                webGlassStyle
+              ]}
+            >
+              <Text
+                style={[
+                  styles.etaBadgeText,
+                  { color: theme.color.ink, fontFamily: theme.font.semibold }
+                ]}
+              >
+                {loadingRoute ? 'Calculating route...' : `${distanceText} • ${etaText}`}
+              </Text>
+            </View>
+          </View>
         </View>
 
-        <View style={styles.extrasCard}>
-          <View style={styles.seatsHeader}>
-            <Users size={15} color={theme.color.primary} />
-            <Text style={styles.seatsTitle}>Seats needed</Text>
+        {/* Bottom Glass Sheet */}
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.color.surface,
+              borderTopColor: theme.color.glassSpecular
+            }
+          ]}
+        >
+          <View style={[styles.handle, { backgroundColor: theme.color.borderDark }]} />
+
+          <View style={styles.sheetHeader}>
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={[styles.sheetTitle, { color: theme.color.ink, fontFamily: theme.font.bold }]}
+            >
+              Choose a ride
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.sheetMeta, { color: theme.color.muted, fontFamily: theme.font.semibold }]}
+            >
+              Hyderabad • {distanceText}
+            </Text>
           </View>
-          <View style={styles.seatsRow}>
-            {[1, 2, 3, 4].map((count) => {
-              const active = seats === count;
+
+          <ScrollView
+            style={styles.optionsScroll}
+            contentContainerStyle={styles.optionsContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {rideOptions.map((option) => {
+              const active = selected === option.id;
+              const price = Math.round(quotes[option.id].amount);
+
+              const subtitle =
+                option.id === 'peer'
+                  ? `${option.eta} min · Verified Hatchback · Co-commuter`
+                  : option.id === 'calm'
+                    ? `${option.eta} min · Swift Dzire · ${dropoffClock} drop-off`
+                    : `${option.eta} min · Executive EV · ${dropoffClock} drop-off`;
+
               return (
                 <SpringPressable
-                  key={count}
-                  onPress={() => setSeats(count)}
+                  key={option.id}
+                  onPress={() => {
+                    hapticSelection();
+                    setSelected(option.id);
+                  }}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
-                  style={[styles.seatChip, active && styles.seatChipActive]}
+                  style={[
+                    styles.optionCard,
+                    {
+                      backgroundColor: active
+                        ? theme.color.surfaceElevated
+                        : theme.color.surfaceRaised,
+                      borderColor: active ? theme.color.indigo : theme.color.border
+                    }
+                  ]}
                 >
-                  <Text style={[styles.seatText, active && styles.seatTextActive]}>{count}</Text>
+                  <VehicleShowcase variant="thumbnail" optionId={option.id} active={active} />
+
+                  <View style={styles.optionCopy}>
+                    <View style={styles.optionTitleRow}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.optionTitle,
+                          { color: theme.color.ink, fontFamily: theme.font.bold }
+                        ]}
+                      >
+                        {option.title}
+                      </Text>
+
+                      <View
+                        style={[
+                          styles.badgePill,
+                          {
+                            backgroundColor:
+                              option.id === 'calm'
+                                ? theme.color.primarySoft
+                                : theme.color.surfaceElevated
+                          }
+                        ]}
+                      >
+                        {option.id === 'calm' ? (
+                          <CheckCircle2 size={11} color={theme.color.indigo} />
+                        ) : null}
+                        <Text
+                          style={[
+                            styles.badgeText,
+                            {
+                              color:
+                                option.id === 'calm'
+                                  ? theme.color.indigo
+                                  : theme.color.textSecondary,
+                              fontFamily: theme.font.semibold
+                            }
+                          ]}
+                        >
+                          {option.badge}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.optionSub,
+                        { color: theme.color.muted, fontFamily: theme.font.regular }
+                      ]}
+                    >
+                      {subtitle}
+                    </Text>
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.optionPrice,
+                      { color: theme.color.ink, fontFamily: theme.font.bold }
+                    ]}
+                  >
+                    ₹{price}
+                  </Text>
                 </SpringPressable>
               );
             })}
+
+            <SpringPressable
+              haptic="light"
+              onPress={() => router.navigate('/ride-share')}
+              accessibilityRole="button"
+              style={[
+                styles.poolRedirectPill,
+                {
+                  backgroundColor: theme.color.surfaceRaised,
+                  borderColor: theme.color.border
+                }
+              ]}
+            >
+              <Users size={13} color={theme.color.textSecondary} />
+              <Text
+                numberOfLines={1}
+                style={[styles.poolRedirectText, { color: theme.color.textSecondary, fontFamily: theme.font.semibold }]}
+              >
+                Looking for daily recurring office carpools? Open Pool tab →
+              </Text>
+            </SpringPressable>
+
+            {errorMsg ? (
+              <View
+                accessibilityRole="alert"
+                style={[
+                  styles.errorBanner,
+                  {
+                    backgroundColor: theme.color.sosSoft,
+                    borderColor: theme.color.sosBorder
+                  }
+                ]}
+              >
+                <AlertCircle size={15} color={theme.color.sos} />
+                <Text
+                  style={[
+                    styles.errorText,
+                    { color: theme.color.sos, fontFamily: theme.font.semibold }
+                  ]}
+                >
+                  {errorMsg}
+                </Text>
+              </View>
+            ) : null}
+          </ScrollView>
+
+          {/* Sticky Footer Dock */}
+          <View
+            style={[
+              styles.footerDock,
+              {
+                backgroundColor: theme.color.surface,
+                borderTopColor: theme.color.borderSubtle
+              }
+            ]}
+          >
+            {showNoteInput ? (
+              <TextInput
+                value={note}
+                onChangeText={setNote}
+                maxLength={140}
+                placeholder="Add pickup gate or landmark (e.g. Gate 2)"
+                placeholderTextColor={theme.color.muted}
+                autoFocus
+                style={[
+                  styles.noteInput,
+                  {
+                    backgroundColor: theme.color.surfaceRaised,
+                    borderColor: theme.color.border,
+                    color: theme.color.ink,
+                    fontFamily: theme.font.regular
+                  },
+                  WEB_INPUT_RESET
+                ]}
+              />
+            ) : null}
+
+            <View style={styles.footerMetaRow}>
+              <SpringPressable
+                onPress={() => setShowNoteInput((prev) => !prev)}
+                accessibilityRole="button"
+                style={styles.noteToggle}
+              >
+                <MessageSquarePlus size={14} color={theme.color.textSecondary} />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.footerMetaText,
+                    { color: theme.color.textSecondary, fontFamily: theme.font.semibold }
+                  ]}
+                >
+                  {note.trim()
+                    ? 'Note added'
+                    : guardianBonus > 0
+                      ? `Includes ₹${guardianBonus} Safe-Step`
+                      : 'UPI / Cash • + Pickup note'}
+                </Text>
+              </SpringPressable>
+
+              <View style={styles.verifiedRow}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.footerMetaText,
+                    { color: theme.color.textSecondary, fontFamily: theme.font.semibold }
+                  ]}
+                >
+                  Women-Only Verified
+                </Text>
+                <View style={[styles.greenDot, { backgroundColor: theme.color.safe }]} />
+              </View>
+            </View>
+
+            <View style={styles.guardianChipsRow}>
+              <SpringPressable
+                haptic="selection"
+                onPress={() => setSafeStepWait((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: safeStepWait }}
+                style={[
+                  styles.guardianChip,
+                  {
+                    backgroundColor: safeStepWait
+                      ? theme.color.terracottaSoft
+                      : theme.color.surfaceRaised,
+                    borderColor: safeStepWait
+                      ? theme.color.borderAccent
+                      : theme.color.border
+                  }
+                ]}
+              >
+                <Lightbulb
+                  size={13}
+                  color={safeStepWait ? theme.color.terracotta : theme.color.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.guardianChipText,
+                    {
+                      color: safeStepWait ? theme.color.ink : theme.color.textSecondary,
+                      fontFamily: theme.font.semibold
+                    }
+                  ]}
+                >
+                  Safe-Step 90s (+₹{SAFE_STEP_GUARDIAN_BONUS_INR})
+                </Text>
+              </SpringPressable>
+
+              <SpringPressable
+                haptic="selection"
+                onPress={() =>
+                  setVibePreset((prev) =>
+                    prev === 'quiet' ? 'cool' : prev === 'cool' ? 'calm' : 'quiet'
+                  )
+                }
+                accessibilityRole="button"
+                style={[
+                  styles.guardianChip,
+                  {
+                    backgroundColor: theme.color.surfaceRaised,
+                    borderColor: theme.color.border
+                  }
+                ]}
+              >
+                <Headphones size={13} color={theme.color.ink} />
+                <Text
+                  style={[
+                    styles.guardianChipText,
+                    { color: theme.color.ink, fontFamily: theme.font.semibold }
+                  ]}
+                >
+                  {vibePreset === 'quiet'
+                    ? 'No Small Talk'
+                    : vibePreset === 'cool'
+                      ? 'AC High'
+                      : 'Calm Cabin'}
+                </Text>
+              </SpringPressable>
+            </View>
+
+            <SpringPressable
+              onPress={() => {
+                hapticLight();
+                void handlePrimaryAction();
+              }}
+              disabled={busy}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.ctaBtn,
+                { backgroundColor: theme.color.ctaBg },
+                (pressed || busy) && styles.pressed
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.ctaText,
+                  { color: theme.color.ctaText, fontFamily: theme.font.bold }
+                ]}
+              >
+                {busy ? 'Confirming ride...' : `Confirm ${selectedOption.title} • ₹${selectedFare}`}
+              </Text>
+              <ArrowRight size={17} color={theme.color.ctaText} />
+            </SpringPressable>
           </View>
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            maxLength={200}
-            placeholder="Pickup gate or note for captain (optional)"
-            placeholderTextColor={theme.color.muted}
-            accessibilityLabel="Note for captain"
-            style={styles.noteInput}
-          />
         </View>
-
-        {errorMsg ? (
-          <View accessibilityRole="alert" style={styles.errorBanner}>
-            <AlertCircle size={16} color={theme.color.sos} />
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          </View>
-        ) : null}
-      </ScrollView>
-
-      {/* Focused demo action bar */}
-      <View style={styles.stickyFooter}>
-        <SpringPressable
-          onPress={() => void onRequestRide()}
-          disabled={busy}
-          accessibilityRole="button"
-          accessibilityLabel={
-            busy
-              ? 'Requesting ride'
-              : `Create ${selectedOption.title} demo request, estimated ₹${selectedFare}`
-          }
-          style={({ pressed }) => [styles.primaryCta, (pressed || busy) && styles.pressed]}
-        >
-          <CarFront size={18} color={theme.color.textOnAccent} />
-          <Text style={styles.primaryCtaText}>
-            {busy
-              ? 'Requesting ride...'
-              : `Create demo request • ₹${selectedFare}`}
-          </Text>
-          <ArrowRight size={17} color={theme.color.textOnAccent} />
-        </SpringPressable>
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -420,352 +768,307 @@ export default function RideOptionsScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: theme.color.surface
-  },
-  scroll: {
-    width: '100%'
-  },
-  content: {
     width: '100%',
-    paddingHorizontal: theme.layout.screenPadding,
-    paddingTop: theme.spacing.lg,
-    paddingBottom: 104
+    maxWidth: '100%',
+    overflow: 'hidden'
   },
-  destinationGuard: {
+  flex: {
     flex: 1,
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0
+  },
+  emptyState: {
+    flex: 1,
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: theme.spacing.lg
+    paddingHorizontal: 28,
+    gap: 12
   },
-  guardText: {
-    color: theme.color.textSecondary,
+  emptyTitle: {
+    fontSize: 22,
+    letterSpacing: -0.4,
+    marginTop: 4
+  },
+  emptySub: {
     fontSize: 14,
-    lineHeight: 21,
-    fontFamily: theme.font.regular
+    lineHeight: 20,
+    textAlign: 'center',
+    marginBottom: 8
   },
-  heroHeader: {
-    marginTop: theme.spacing.lg,
-    gap: theme.spacing.sm
+  mapStage: {
+    height: 310,
+    width: '100%',
+    overflow: 'hidden',
+    position: 'relative'
   },
-  title: {
-    color: theme.color.white,
-    fontSize: 28,
-    lineHeight: 34,
-    fontFamily: theme.font.serif,
-    fontWeight: '700'
-  },
-  verifiedStrip: {
-    alignSelf: 'flex-start',
+  topOverlay: {
+    position: 'absolute',
+    top: 14,
+    left: 14,
+    right: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.primarySoft,
+    gap: 8,
+    minWidth: 0
+  },
+  backCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     borderWidth: 1,
-    borderColor: theme.color.primaryBorder,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: 7,
-    maxWidth: '100%'
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0
   },
-  verifiedStripText: {
-    color: theme.color.primary,
-    fontSize: 11,
-    fontFamily: theme.font.bold
-  },
-    tripCard: {
-    marginTop: theme.spacing.lg,
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.color.surfaceRaised,
+  routeCapsule: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
+    height: 42,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: theme.color.border,
-    padding: theme.spacing.lg
+    paddingHorizontal: 14,
+    justifyContent: 'center'
   },
-  tripHeaderRow: {
+  routeText: {
+    fontSize: 13,
+    letterSpacing: -0.1
+  },
+  mapBottomBadges: {
+    position: 'absolute',
+    bottom: 58,
+    left: 14,
+    right: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: theme.spacing.sm
+    gap: 8
   },
-  cardEyebrow: {
-    color: theme.color.muted,
-    fontSize: 10,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.8
-  },
-  routeSkeleton: {
-    width: 92,
-    height: 14,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.surfaceElevated
-  },
-  routeSummary: {
-    color: theme.color.primary,
-    fontSize: 12,
-    fontFamily: theme.font.bold,
-    fontVariant: ['tabular-nums']
-  },
-  routeSummaryMuted: {
-    color: theme.color.muted,
-    fontSize: 11,
-    fontFamily: theme.font.semibold
-  },
-  routeBlock: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginTop: theme.spacing.md
-  },
-  railCol: {
-    alignItems: 'center',
-    width: 14,
-    paddingTop: 4
-  },
-  pickupDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: theme.color.safe
-  },
-  railLine: {
-    width: 2,
-    height: 30,
-    backgroundColor: theme.color.border,
-    marginVertical: 4
-  },
-  dropoffDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    borderWidth: 2,
-    borderColor: theme.color.primary
-  },
-  routeLabelsCol: {
-    flex: 1,
-    marginLeft: theme.spacing.md,
-    gap: theme.spacing.md
-  },
-  microLabel: {
-    color: theme.color.muted,
-    fontSize: 10,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.6
-  },
-  routeValue: {
-    color: theme.color.white,
-    fontSize: 14,
-    fontFamily: theme.font.bold,
-    marginTop: 2
-  },
-  mapWrap: {
-    marginTop: theme.spacing.md,
-    borderRadius: theme.radius.lg,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: theme.color.border
-  },
-  sortRow: {
-    marginTop: theme.spacing.lg,
-    flexDirection: 'row',
-    gap: theme.spacing.sm
-  },
-  sortChip: {
-    minHeight: 36,
-    paddingHorizontal: 14,
-    borderRadius: theme.radius.pill,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  sortChipActive: {
-    borderColor: theme.color.primary,
-    backgroundColor: theme.color.primarySoft
-  },
-  sortChipText: {
-    color: theme.color.textSecondary,
-    fontSize: 12,
-    fontFamily: theme.font.semibold,
-    textTransform: 'capitalize'
-  },
-  sortChipTextActive: {
-    color: theme.color.primary,
-    fontFamily: theme.font.bold
-  },
-  optionsList: {
-    marginTop: theme.spacing.md,
-    gap: theme.layout.cardGap
-  },
-  optionCard: {
-    minHeight: 84,
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.md
-  },
-  optionCardActive: {
-    borderColor: theme.color.primary,
-    backgroundColor: theme.color.primarySoft
-  },
-  optionIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.surfaceElevated,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  optionIconWrapActive: {
-    borderColor: theme.color.primaryBorder
-  },
-  optionCopy: {
-    flex: 1,
-    marginLeft: theme.spacing.md
-  },
-  optionTitle: {
-    color: theme.color.white,
-    fontSize: 15,
-    fontFamily: theme.font.bold
-  },
-  optionDetailRow: {
+  expandBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginTop: 4
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 6
   },
-  optionDetail: {
-    color: theme.color.muted,
-    fontSize: 12,
-    fontFamily: theme.font.regular
+  etaBadgeInline: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6
   },
-  optionPriceWrap: {
-    maxWidth: 150,
-    marginLeft: theme.spacing.sm,
-    alignItems: 'flex-end'
+  etaBadge: {
+    position: 'absolute',
+    top: 66,
+    right: 16,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 5
   },
-  optionPrice: {
-    color: theme.color.blush,
-    fontSize: 17,
-    fontFamily: theme.font.bold,
+  etaBadgeText: {
+    fontSize: 11,
     fontVariant: ['tabular-nums']
   },
-  optionPriceActive: {
-    color: theme.color.primary
-  },
-  optionFareFormula: {
-    color: theme.color.muted,
-    fontSize: 10,
-    lineHeight: 14,
-    fontFamily: theme.font.regular,
-    textAlign: 'right',
-    marginTop: 2
-  },
-  extrasCard: {
-    marginTop: theme.spacing.md,
-    borderRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-    padding: theme.spacing.md
-  },
-  seatsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm
-  },
-  seatsTitle: {
-    color: theme.color.white,
-    fontSize: 13,
-    fontFamily: theme.font.bold
-  },
-  seatsRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-    marginTop: theme.spacing.md
-  },
-  seatChip: {
+  sheet: {
     flex: 1,
-    height: 42,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceElevated,
+    width: '100%',
+    maxWidth: '100%',
+    overflow: 'hidden',
+    marginTop: -22,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    paddingTop: 10
+  },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 10
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 16,
+    marginBottom: 12
+  },
+  sheetTitle: {
+    fontSize: 20,
+    letterSpacing: -0.4,
+    flexShrink: 1
+  },
+  sheetMeta: {
+    fontSize: 12,
+    flexShrink: 0,
+    fontVariant: ['tabular-nums']
+  },
+  optionsScroll: {
+    flex: 1
+  },
+  optionsContent: {
+    paddingHorizontal: 14,
+    paddingBottom: 16,
+    gap: 10
+  },
+  optionCard: {
+    width: '100%',
+    minWidth: 0,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    padding: 13,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center'
+    gap: 12
   },
-  seatChipActive: {
-    borderColor: theme.color.primary,
-    backgroundColor: theme.color.primarySoft
+  optionCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4
   },
-  seatText: {
-    color: theme.color.textSecondary,
-    fontSize: 14,
-    fontFamily: theme.font.bold
+  optionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexWrap: 'wrap'
   },
-  seatTextActive: {
-    color: theme.color.primary
+  optionTitle: {
+    fontSize: 15,
+    letterSpacing: -0.2
   },
-  noteInput: {
-    marginTop: theme.spacing.md,
-    minHeight: theme.touchTarget,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.color.border,
-    backgroundColor: theme.color.surfaceElevated,
-    color: theme.color.white,
-    paddingHorizontal: theme.spacing.md,
-    fontSize: 13,
-    fontFamily: theme.font.regular
+  badgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999
+  },
+  badgeText: {
+    fontSize: 10
+  },
+  optionSub: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums']
+  },
+  optionPrice: {
+    fontSize: 16,
+    flexShrink: 0,
+    fontVariant: ['tabular-nums']
   },
   errorBanner: {
-    marginTop: theme.spacing.md,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.sosSoft,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: theme.color.sosBorder,
-    padding: theme.spacing.md,
+    padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm
+    gap: 8
   },
   errorText: {
     flex: 1,
-    color: theme.color.sos,
-    fontSize: 12,
-    fontFamily: theme.font.semibold
+    fontSize: 12
   },
-  stickyFooter: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: theme.color.surfaceOverlay,
+  footerDock: {
+    width: '100%',
+    maxWidth: '100%',
     borderTopWidth: 1,
-    borderTopColor: theme.color.border,
-    paddingHorizontal: theme.layout.screenPadding,
-    paddingTop: theme.spacing.md,
-    paddingBottom: theme.spacing.lg
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 22,
+    gap: 10
   },
-  primaryCta: {
-    minHeight: 52,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.color.primary,
+  noteInput: {
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 13
+  },
+  footerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    minWidth: 0
+  },
+  noteToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0
+  },
+  verifiedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0
+  },
+  footerMetaText: {
+    fontSize: 12,
+    flexShrink: 1
+  },
+  greenDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    flexShrink: 0
+  },
+  ctaBtn: {
+    width: '100%',
+    height: 54,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    flexDirection: 'row',
-    gap: theme.spacing.sm
+    gap: 8
   },
-  primaryCtaText: {
-    color: theme.color.textOnAccent,
+  ctaText: {
     fontSize: 15,
-    fontFamily: theme.font.bold,
+    letterSpacing: -0.1,
+    flexShrink: 1,
     fontVariant: ['tabular-nums']
   },
   pressed: {
-    opacity: 0.86
+    opacity: 0.88
+  },
+  guardianChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8
+  },
+  guardianChip: {
+    height: 32,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  guardianChipText: {
+    fontSize: 12
+  },
+  poolRedirectPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10
+  },
+  poolRedirectText: {
+    fontSize: 11.5,
+    flexShrink: 1
   }
 });

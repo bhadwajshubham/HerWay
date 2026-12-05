@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
 import {
   ArrowRight,
   Briefcase,
@@ -16,10 +16,12 @@ import {
   OpenStreetMapPlaceSchema,
   type OpenStreetMapPlace
 } from '@herway/shared';
-import { theme } from '../src/theme';
+import { useTheme } from '../src/context/ThemeContext';
+import type { AppTheme } from '../src/theme';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { OpenStreetMap } from '../src/components/OpenStreetMap';
+import { hapticLight } from '../src/lib/haptics';
 
 type GeolocationLike = {
   getCurrentPosition: (
@@ -28,6 +30,11 @@ type GeolocationLike = {
     options?: { enableHighAccuracy?: boolean; timeout?: number }
   ) => void;
 };
+
+const WEB_INPUT_RESET: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
 
 const SUGGESTED_PLACES = [
   {
@@ -77,16 +84,35 @@ function findSuggestedPlace(query: string) {
 
 export default function DestinationScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const params = useLocalSearchParams<{
     dropoff?: string;
     destination?: string;
     tier?: string;
+    pickupLabel?: string;
+    pickupLat?: string;
+    pickupLon?: string;
+    pickupMode?: string;
+    safeStep?: string;
+    privacyDrop?: string;
+    vibe?: string;
+    notifyFamily?: string;
+    note?: string;
   }>();
 
   const incomingQuery = (params.dropoff ?? params.destination ?? '').trim();
   const incomingMatch = findSuggestedPlace(incomingQuery);
   const incomingTier =
     params.tier === 'comfort' || params.tier === 'quick' ? params.tier : 'calm';
+  const incomingPickupLabel =
+    typeof params.pickupLabel === 'string' && params.pickupLabel.trim().length > 0
+      ? params.pickupLabel.trim()
+      : 'Mindspace Gate 4';
+  const incomingPickupLat = Number(params.pickupLat);
+  const incomingPickupLon = Number(params.pickupLon);
+  const hasIncomingPickup =
+    Number.isFinite(incomingPickupLat) && Number.isFinite(incomingPickupLon);
 
   const [destination, setDestination] = useState(incomingMatch?.name ?? incomingQuery);
   const [selectedPlace, setSelectedPlace] = useState<{ lat: number; lon: number } | null>(
@@ -232,23 +258,40 @@ export default function DestinationScreen() {
 
   const canContinue =
     destination.trim().length >= 3 && Boolean(selectedPlace ?? findSuggestedPlace(destination));
-  const mapLat = selectedPlace?.lat ?? currentLocation?.lat ?? 17.4435;
-  const mapLon = selectedPlace?.lon ?? currentLocation?.lon ?? 78.3772;
+  const mapLat = selectedPlace?.lat ?? currentLocation?.lat ?? (hasIncomingPickup ? incomingPickupLat : 17.4435);
+  const mapLon = selectedPlace?.lon ?? currentLocation?.lon ?? (hasIncomingPickup ? incomingPickupLon : 78.3772);
 
   const handleContinue = () => {
     if (!canContinue) return;
     const matched = selectedPlace ?? findSuggestedPlace(destination);
     if (!matched) return;
+    hapticLight();
     router.push({
       pathname: '/ride-options',
       params: {
         destination: destination.trim(),
         lat: matched ? String(matched.lat) : '',
         lon: matched ? String(matched.lon) : '',
-        pickupLat: useCurrentLocation && currentLocation ? String(currentLocation.lat) : '',
-        pickupLon: useCurrentLocation && currentLocation ? String(currentLocation.lon) : '',
+        pickupLabel: useCurrentLocation ? 'Current location' : incomingPickupLabel,
+        pickupLat:
+          useCurrentLocation && currentLocation
+            ? String(currentLocation.lat)
+            : hasIncomingPickup
+              ? String(incomingPickupLat)
+              : '',
+        pickupLon:
+          useCurrentLocation && currentLocation
+            ? String(currentLocation.lon)
+            : hasIncomingPickup
+              ? String(incomingPickupLon)
+              : '',
         pickupMode: useCurrentLocation ? 'current' : 'hitec',
-        tier: incomingTier
+        tier: incomingTier,
+        ...(params.safeStep ? { safeStep: params.safeStep } : {}),
+        ...(params.privacyDrop ? { privacyDrop: params.privacyDrop } : {}),
+        ...(params.vibe ? { vibe: params.vibe } : {}),
+        ...(params.notifyFamily ? { notifyFamily: params.notifyFamily } : {}),
+        ...(params.note ? { note: params.note } : {})
       }
     });
   };
@@ -261,7 +304,7 @@ export default function DestinationScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <ScreenHeader badge="DEMO • DESTINATION" tone="brand" />
+        <ScreenHeader badge="PICKUP & DROP" tone="brand" />
 
         <View style={styles.heroHeader}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -297,9 +340,9 @@ export default function DestinationScreen() {
               ? 'Checking current location…'
               : useCurrentLocation
               ? currentLocation
-                ? 'GPS pickup locked • Current location'
+                ? 'GPS pickup locked · Current location'
                 : 'Using current location as pickup'
-              : 'Use current location as pickup'}
+              : `Pickup: ${incomingPickupLabel} · Tap for GPS`}
           </Text>
         </SpringPressable>
 
@@ -317,7 +360,7 @@ export default function DestinationScreen() {
             placeholder="Search landmark, IT park, or road in Hyderabad"
             placeholderTextColor={theme.color.muted}
             accessibilityLabel="Destination"
-            style={styles.input}
+            style={[styles.input, WEB_INPUT_RESET]}
           />
         </View>
 
@@ -334,6 +377,7 @@ export default function DestinationScreen() {
               searchResults.map((place) => (
                 <SpringPressable
                   key={place.placeId}
+                  haptic="selection"
                   onPress={() => {
                     skipNextSearchRef.current = true;
                     setDestination(place.displayName);
@@ -378,6 +422,7 @@ export default function DestinationScreen() {
             return (
               <SpringPressable
                 key={place.name}
+                haptic="selection"
                 onPress={() => {
                   skipNextSearchRef.current = true;
                   setDestination(place.name);
@@ -437,7 +482,8 @@ export default function DestinationScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.color.surface
@@ -651,4 +697,5 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.86
   }
-});
+  });
+}
