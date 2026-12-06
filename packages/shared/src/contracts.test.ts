@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   ConciergeRequestSchema,
   ConciergeResponseSchema,
-  ScheduledRideRequestSchema
-} from './contracts.js';
+  ScheduledRideRequestSchema,
+  resolveConversationLanguage
+} from './index.js';
 
 describe('concierge AI contracts', () => {
   it('validates multilingual voice/text concierge requests and structured booking drafts', () => {
@@ -42,6 +43,17 @@ describe('concierge AI contracts', () => {
         }
       }).success
     ).toBe(true);
+
+    expect(
+      resolveConversationLanguage({
+        message: 'comfort please',
+        history: [
+          { role: 'user', text: 'Manne Mindspace te HITEC City jana sai' },
+          { role: 'model', text: 'Ram-ram bhan! Gaadi taiyar sai.' }
+        ],
+        preferredLanguage: 'en'
+      })
+    ).toBe('hr');
   });
 });
 

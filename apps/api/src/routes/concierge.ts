@@ -4,7 +4,9 @@ import {
   ConciergeLiveTokenResponseSchema,
   ConciergeRequestSchema,
   ConciergeResponseSchema,
+  resolveConversationLanguage,
   type ConciergeBookingDraft,
+  type ConciergeHistoryTurn,
   type ConciergeLanguage,
   type ConciergeRequest,
   type ConciergeResponse,
@@ -111,31 +113,14 @@ function speechLocaleForLanguage(
 
 export function detectConciergeLanguage(
   text: string,
-  preferred?: ConciergeLanguage
+  preferred?: ConciergeLanguage,
+  history?: readonly ConciergeHistoryTurn[]
 ): ConciergeLanguage {
-  const normalized = text.trim().toLowerCase();
-  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa';
-  if (/[\u0C00-\u0C7F]/.test(text)) return 'te';
-  if (/[\u0900-\u097F]/.test(text)) {
-    return /\b(मन्नै|तन्नै|थाणे|घणा|सै|म्हारा)\b/u.test(text) ? 'hr' : 'hi';
-  }
-  if (/\b(manne|tanne|thare|mhara|mharo|kaam sai|jana sai|le chal|chhora|ghana)\b/.test(normalized)) {
-    return 'hr';
-  }
-  if (/\b(mainu|tainu|chaddo|jaana ae|kidda|haanji|pind|sassi|chalo ji|ki haal)\b/.test(normalized)) {
-    return 'pa';
-  }
-  if (/\b(naku|naaku|vellali|kaavali|kavali|sahayam|ekkada|cheppandi|cab kavali)\b/.test(normalized)) {
-    return 'te';
-  }
-  if (
-    /\b(mujhe|jaana|jana|chahiye|bhej|kaha|kahan|safar|madad|darr|raat|bhai|behen|karo|lagao|batao)\b/.test(
-      normalized
-    )
-  ) {
-    return 'hi';
-  }
-  return preferred ?? 'en';
+  return resolveConversationLanguage({
+    message: text,
+    history,
+    preferredLanguage: preferred
+  });
 }
 
 function findMatchedHub(text: string): HyderabadHub | null {
@@ -276,7 +261,11 @@ export function buildFallbackConciergeResponse(
     .join(' ');
   const contextualText = combinedHistory ? `${combinedHistory} ${request.message}` : request.message;
 
-  const language = detectConciergeLanguage(request.message, request.preferredLanguage);
+  const language = resolveConversationLanguage({
+    message: request.message,
+    history: request.history,
+    preferredLanguage: request.preferredLanguage
+  });
   const speechLocale = speechLocaleForLanguage(language);
   const text = request.message.toLowerCase();
   const fullLower = contextualText.toLowerCase();
@@ -590,11 +579,19 @@ async function queryGeminiConcierge(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
 
+  const resolvedLanguage = resolveConversationLanguage({
+    message: request.message,
+    history: request.history,
+    preferredLanguage: request.preferredLanguage
+  });
+  const languageHintForGemini =
+    request.preferredLanguage ?? (resolvedLanguage !== 'en' ? resolvedLanguage : undefined);
+
   const systemPrompt = [
     'You are Mila, a warm, caring, supportive female buddy and travel companion for women commuters using HerWay in Hyderabad, India.',
     'Voice & chat style: speak naturally like a close trusted friend staying on the line to keep her safe and comfortable—warm, reassuring, crisp conversational sentences written for the ear, zero robotic bullet lists or stiff boilerplate.',
-    buildLanguageDialectRule(request.preferredLanguage),
-    'Maintain multi-turn memory: if the user refines an earlier turn (e.g. "make it comfort" or "switch to peer lift" or "turn on AC"), preserve their prior destination & preferences.',
+    buildLanguageDialectRule(languageHintForGemini),
+    'Maintain multi-turn memory: use the full chat history, not only the last message—if she refines an earlier turn (e.g. "comfort", "AC on", "ok") after speaking in Haryanvi/Hindi/Punjabi/Telugu, preserve her prior destination AND stay in her ongoing language/dialect.',
     'SAFETY INVARIANTS (NEVER VIOLATE):',
     '1. NEVER claim to match/dispatch a specific captain, execute payment, verify ID, or automatically trigger SOS. Say you prepared her ride options card below to confirm.',
     '2. If the user expresses fear, distress, or asks for emergency help, set intent="safety_help", bookingDraft=null, and safetyEscalationNotice explaining manual Safety Shield controls.',
@@ -621,7 +618,7 @@ async function queryGeminiConcierge(
 
   const userPayload = JSON.stringify({
     message: request.message,
-    preferredLanguage: request.preferredLanguage ?? null,
+    preferredLanguage: languageHintForGemini ?? null,
     pickupHint: request.pickupHint ?? 'Mindspace Gate 4, HITEC City',
     modeHint: request.modeHint ?? 'solo',
     hyderabadHubs: HYDERABAD_HUBS.map((hub) => ({
@@ -808,6 +805,7 @@ async function mintLiveEphemeralToken(params: {
   preferredLanguage?: ConciergeLanguage;
   pickupHint?: string;
   modeHint?: 'solo' | 'pool' | 'reserve';
+  history?: readonly ConciergeHistoryTurn[];
 }): Promise<
   | {
       ok: true;
@@ -826,6 +824,24 @@ async function mintLiveEphemeralToken(params: {
   const liveCandidates = [
     ...new Set([params.liveModel, 'gemini-3.8-live'].filter(Boolean))
   ];
+  const historyList = (params.history ?? []).slice(-10);
+  const inferredHistoryLang =
+    historyList.length > 0
+      ? resolveConversationLanguage({
+          message: '',
+          history: historyList,
+          preferredLanguage: params.preferredLanguage
+        })
+      : undefined;
+  const effectiveLang =
+    params.preferredLanguage ??
+    (inferredHistoryLang && inferredHistoryLang !== 'en' ? inferredHistoryLang : undefined);
+  const historyContextLine =
+    historyList.length > 0
+      ? `Ongoing chat history before this call (continue directly from this context without repeating questions already answered): ${historyList
+          .map((turn) => `${turn.role === 'user' ? 'Rider' : 'Mila'}: ${turn.text}`)
+          .join(' | ')}`
+      : '';
 
   let lastDetail = 'Ephemeral token provisioning unavailable';
   for (const candidateModel of liveCandidates) {
@@ -847,8 +863,9 @@ async function mintLiveEphemeralToken(params: {
             text: [
               `You are Mila, a warm, protective female best friend and ride buddy on HerWay in Hyderabad (rider pickup hint: ${pickupContext}, mode: ${params.modeHint ?? 'solo'}).`,
               'Keep replies concise and natural for spoken voice (1-2 warm sentences).',
-              buildLanguageDialectRule(params.preferredLanguage),
-              'When she tells you a destination or ride preference, immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.',
+              buildLanguageDialectRule(effectiveLang),
+              ...(historyContextLine ? [historyContextLine] : []),
+              'When she tells you a destination or ride preference (including from prior chat history), immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.',
               'SAFETY RULES: NEVER claim to dispatch a real driver, execute payment, or trigger SOS automatically. If she sounds unsafe or asks for emergency help, warmly reassure her and instruct her to tap the manual Safety Shield button on her screen.'
             ].join(' ')
           }
@@ -974,7 +991,8 @@ export function registerConciergeRoutes(app: FastifyInstance): void {
         voiceName,
         preferredLanguage: parsed.data.preferredLanguage,
         pickupHint: parsed.data.pickupHint,
-        modeHint: parsed.data.modeHint
+        modeHint: parsed.data.modeHint,
+        history: parsed.data.history
       });
       if (!minted.ok) {
         request.log.warn({ detail: minted.detail }, 'Gemini ephemeral token creation failed');

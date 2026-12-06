@@ -297,7 +297,8 @@ export const ConciergeLiveTokenRequestSchema = z
     preferredLanguage: ConciergeLanguageSchema.optional(),
     voiceName: ConciergeVoiceNameSchema.optional(),
     pickupHint: z.string().trim().min(1).max(160).optional(),
-    modeHint: z.enum(['solo', 'pool', 'reserve']).optional()
+    modeHint: z.enum(['solo', 'pool', 'reserve']).optional(),
+    history: z.array(ConciergeHistoryTurnSchema).max(12).optional()
   })
   .strict();
 export type ConciergeLiveTokenRequest = z.infer<typeof ConciergeLiveTokenRequestSchema>;

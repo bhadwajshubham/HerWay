@@ -24,6 +24,7 @@ import {
   MessageSquare,
   PhoneCall,
   PhoneOff,
+  RotateCcw,
   Send,
   ShieldAlert,
   Volume2,
@@ -33,7 +34,10 @@ import {
 import {
   ConciergeLiveTokenResponseSchema,
   ConciergeResponseSchema,
+  detectStrongConciergeLanguage,
+  resolveConversationLanguage,
   type ConciergeBookingDraft,
+  type ConciergeHistoryTurn,
   type ConciergeLanguage,
   type ConciergeResponse,
   type ConciergeVoiceName
@@ -261,13 +265,80 @@ function speakText(
   }
 }
 
+const BUDDY_STORAGE_KEY = 'herway:buddy:session:v1';
+
+function detectDeviceDefaultLanguage(): ConciergeLanguage {
+  if (Platform.OS !== 'web' || typeof navigator === 'undefined') return 'en';
+  const raw = (navigator.language ?? '').toLowerCase();
+  if (raw.startsWith('hi')) return 'hi';
+  if (raw.startsWith('pa')) return 'pa';
+  if (raw.startsWith('te')) return 'te';
+  return 'en';
+}
+
+function buildWelcomeTurn(lang: ConciergeLanguage): ChatTurn {
+  return {
+    id: 'welcome',
+    role: 'mila',
+    text: WELCOME_BY_LANGUAGE[lang],
+    displayText: WELCOME_BY_LANGUAGE[lang]
+  };
+}
+
+function loadStoredBuddySession(): {
+  language: ConciergeLanguage;
+  languagePinned: boolean;
+  turns: ChatTurn[];
+} | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage?.getItem(BUDDY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      language?: ConciergeLanguage;
+      languagePinned?: boolean;
+      turns?: ChatTurn[];
+    };
+    const lang: ConciergeLanguage =
+      parsed.language === 'en' ||
+      parsed.language === 'hi' ||
+      parsed.language === 'pa' ||
+      parsed.language === 'hr' ||
+      parsed.language === 'te'
+        ? parsed.language
+        : detectDeviceDefaultLanguage();
+    const validTurns = Array.isArray(parsed.turns)
+      ? parsed.turns
+          .filter(
+            (t): t is ChatTurn =>
+              Boolean(t) &&
+              typeof t.id === 'string' &&
+              (t.role === 'user' || t.role === 'mila') &&
+              typeof t.text === 'string' &&
+              t.text.trim().length > 0
+          )
+          .slice(-12)
+          .map((t) => ({ ...t, displayText: t.text }))
+      : [];
+    return {
+      language: lang,
+      languagePinned: Boolean(parsed.languagePinned),
+      turns: validTurns.length > 0 ? validTurns : [buildWelcomeTurn(lang)]
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { theme } = useTheme();
   const { openSafetySheet } = useSafetySheet();
 
+  const initialLang = useMemo(() => detectDeviceDefaultLanguage(), []);
   const [open, setOpen] = useState(false);
-  const [language, setLanguage] = useState<ConciergeLanguage>('en');
+  const [language, setLanguage] = useState<ConciergeLanguage>(initialLang);
+  const [languagePinned, setLanguagePinned] = useState(false);
   const [voiceName, setVoiceName] = useState<ConciergeVoiceName>('Zephyr');
   const [pickupHint, setPickupHint] = useState('Mindspace Gate 4, HITEC City');
   const [modeHint, setModeHint] = useState<'solo' | 'pool' | 'reserve'>('solo');
@@ -281,14 +352,8 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const [voiceSpeak, setVoiceSpeak] = useState(true);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [statusNote, setStatusNote] = useState('');
-  const [turns, setTurns] = useState<ChatTurn[]>([
-    {
-      id: 'welcome',
-      role: 'mila',
-      text: WELCOME_BY_LANGUAGE.en,
-      displayText: WELCOME_BY_LANGUAGE.en
-    }
-  ]);
+  const [turns, setTurns] = useState<ChatTurn[]>(() => [buildWelcomeTurn(initialLang)]);
+  const [hydrated, setHydrated] = useState(false);
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const liveControllerRef = useRef<GeminiLiveController | null>(null);
@@ -303,6 +368,51 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => stopStreamReveal, [stopStreamReveal]);
+
+  useEffect(() => {
+    if (languagePinned) return;
+    const lastUser = [...turns].reverse().find((t) => t.role === 'user');
+    if (!lastUser) return;
+    const detected = detectStrongConciergeLanguage(lastUser.text);
+    if (detected && detected !== language) {
+      setLanguage(detected);
+    }
+  }, [language, languagePinned, turns]);
+
+  useEffect(() => {
+    const stored = loadStoredBuddySession();
+    if (stored) {
+      setLanguage(stored.language);
+      setLanguagePinned(stored.languagePinned);
+      setTurns(stored.turns);
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    try {
+      const compactTurns = turns.slice(-12).map((t) => ({
+        id: t.id,
+        role: t.role,
+        text: t.text,
+        ...(t.response
+          ? {
+              response: {
+                ...t.response,
+                audioBase64Wav: undefined
+              }
+            }
+          : {})
+      }));
+      window.localStorage?.setItem(
+        BUDDY_STORAGE_KEY,
+        JSON.stringify({ language, languagePinned, turns: compactTurns })
+      );
+    } catch {
+      // Ignore storage quota / private mode errors cleanly
+    }
+  }, [hydrated, language, languagePinned, turns]);
 
   useEffect(() => {
     if (!open || geminiConfigured !== null) return;
@@ -330,6 +440,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
     if (options?.modeHint) setModeHint(options.modeHint);
     hapticLight();
     setOpen(true);
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 60);
   }, []);
 
   const closeConcierge = useCallback(() => {
@@ -349,10 +460,10 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const handleSelectLanguage = useCallback(
     (nextLang: ConciergeLanguage) => {
       setLanguage(nextLang);
+      setLanguagePinned(true);
       setTurns((prev) => {
         if (prev.length === 1 && prev[0]?.id === 'welcome') {
-          const localized = WELCOME_BY_LANGUAGE[nextLang];
-          return [{ id: 'welcome', role: 'mila', text: localized, displayText: localized }];
+          return [buildWelcomeTurn(nextLang)];
         }
         return prev;
       });
@@ -364,6 +475,18 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
     },
     [liveCallState]
   );
+
+  const resetConversation = useCallback(() => {
+    stopStreamReveal();
+    stopAllSpokenAudio();
+    setSpeaking(false);
+    setStatusNote('');
+    setLanguagePinned(false);
+    const defaultLang = detectDeviceDefaultLanguage();
+    setLanguage(defaultLang);
+    setTurns([buildWelcomeTurn(defaultLang)]);
+    hapticLight();
+  }, [stopStreamReveal]);
 
   const streamRevealTurn = useCallback(
     (turnId: string, fullText: string) => {
@@ -400,6 +523,11 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       setStatusNote('');
       hapticSelection();
 
+      const detectedMidCall = detectStrongConciergeLanguage(trimmed);
+      if (detectedMidCall) {
+        setLanguage(detectedMidCall);
+      }
+
       if (liveCallState === 'connected' && liveControllerRef.current) {
         setTurns((prev) => [
           ...prev,
@@ -415,13 +543,22 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const recentHistory = turns
+      const recentHistory: ConciergeHistoryTurn[] = turns
         .filter((t) => t.id !== 'welcome')
-        .slice(-8)
+        .slice(-10)
         .map((t) => ({
           role: t.role === 'user' ? ('user' as const) : ('model' as const),
-          text: t.text
+          text: t.text.slice(0, 600)
         }));
+
+      const resolvedContextLang = resolveConversationLanguage({
+        message: trimmed,
+        history: recentHistory,
+        preferredLanguage: languagePinned ? language : undefined
+      });
+      if (!languagePinned && resolvedContextLang) {
+        setLanguage(resolvedContextLang);
+      }
 
       const userTurn: ChatTurn = {
         id: `u-${Date.now().toString(36)}`,
@@ -435,12 +572,17 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
 
       try {
         const apiUrl = getApiUrl();
+        const outgoingPreferred = languagePinned
+          ? language
+          : resolvedContextLang !== 'en'
+            ? resolvedContextLang
+            : undefined;
         const res = await fetch(`${apiUrl}/api/v1/concierge/message`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message: trimmed,
-            preferredLanguage: language,
+            ...(outgoingPreferred ? { preferredLanguage: outgoingPreferred } : {}),
             voiceName,
             pickupHint,
             modeHint,
@@ -490,6 +632,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
     },
     [
       language,
+      languagePinned,
       liveCallState,
       modeHint,
       pickupHint,
@@ -542,14 +685,37 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
         setLiveCallState('connecting');
         setShowCallKeyboard(false);
         hapticSelection();
+
+        const recentHistory: ConciergeHistoryTurn[] = turns
+          .filter((t) => t.id !== 'welcome')
+          .slice(-10)
+          .map((t) => ({
+            role: t.role === 'user' ? ('user' as const) : ('model' as const),
+            text: t.text.slice(0, 600)
+          }));
+        const historyLang =
+          recentHistory.length > 0
+            ? resolveConversationLanguage({
+                message: '',
+                history: recentHistory,
+                preferredLanguage: languagePinned ? language : undefined
+              })
+            : undefined;
+        const callLang = languagePinned
+          ? language
+          : historyLang && historyLang !== 'en'
+            ? historyLang
+            : undefined;
+
         const tokenRes = await fetch(`${getApiUrl()}/api/v1/concierge/live-token`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            preferredLanguage: language,
+            ...(callLang ? { preferredLanguage: callLang } : {}),
             voiceName,
             pickupHint,
-            modeHint
+            modeHint,
+            ...(recentHistory.length > 0 ? { history: recentHistory } : {})
           })
         });
         if (tokenRes.ok) {
@@ -567,9 +733,20 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                 setLiveCallState('connected');
                 setGeminiConfigured(true);
                 hapticSuccess();
-                liveControllerRef.current?.sendTextTurn(
-                  `[Call answered] ${LIVE_LANGUAGE_INSTRUCTION[language]} Greet the rider in 1 brief friendly sentence (under 14 words) and ask where she wants to go.`
-                );
+                if (recentHistory.length > 0) {
+                  const resumeLang = callLang ?? language;
+                  liveControllerRef.current?.sendTextTurn(
+                    `[Call started] Continue naturally from our prior conversation above in ${LIVE_LANGUAGE_INSTRUCTION[resumeLang]} in 1 brief spoken sentence without repeating questions I already answered.`
+                  );
+                } else if (callLang) {
+                  liveControllerRef.current?.sendTextTurn(
+                    `[Call answered] ${LIVE_LANGUAGE_INSTRUCTION[callLang]} Greet the rider in 1 brief friendly sentence (under 14 words) and ask where she wants to go.`
+                  );
+                } else {
+                  liveControllerRef.current?.sendTextTurn(
+                    '[Call answered] Greet the rider warmly in 1 brief sentence and immediately mirror whichever language or dialect she speaks next (English, Hindi, Haryanvi, Punjabi, or Telugu).'
+                  );
+                }
               },
               onSpeakingChange: setSpeaking,
               onMicLevel: setMicLevel,
@@ -698,7 +875,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       setListening(false);
       setStatusNote('Unable to start voice capture on this browser.');
     }
-  }, [language, listening, liveCallState, modeHint, pickupHint, sendMessage, voiceName]);
+  }, [language, languagePinned, listening, liveCallState, modeHint, pickupHint, sendMessage, turns, voiceName]);
 
   const handleConfirmDraft = useCallback(
     (response: ConciergeResponse, draft: ConciergeBookingDraft) => {
@@ -853,6 +1030,19 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
             </View>
 
             <View style={styles.headerActions}>
+              {turns.length > 1 && liveCallState === 'idle' ? (
+                <SpringPressable
+                  onPress={resetConversation}
+                  accessibilityRole="button"
+                  accessibilityLabel="Start a new chat with Mila"
+                  style={[
+                    styles.iconCircle,
+                    { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
+                  ]}
+                >
+                  <RotateCcw size={14} color={theme.color.textSecondary} />
+                </SpringPressable>
+              ) : null}
               <SpringPressable
                 onPress={cycleVoicePersona}
                 accessibilityRole="button"

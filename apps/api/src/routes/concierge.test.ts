@@ -82,6 +82,22 @@ describe('concierge AI routes', () => {
     expect(json.bookingDraft?.rideOption).toBe('comfort');
     expect(Array.isArray(json.suggestions)).toBe(true);
     expect(json.suggestions.length).toBeGreaterThan(0);
+
+    const haryanviFollowUp = await app.inject({
+      method: 'POST',
+      url: '/api/v1/concierge/message',
+      payload: {
+        message: 'comfort please',
+        history: [
+          { role: 'user', text: 'Manne Kondapur jana sai' },
+          { role: 'model', text: 'Ram Ram ji! Kondapur taayi ride taiyar sai.' }
+        ]
+      }
+    });
+    expect(haryanviFollowUp.statusCode).toBe(200);
+    expect(haryanviFollowUp.json().detectedLanguage).toBe('hr');
+    expect(haryanviFollowUp.json().bookingDraft?.destinationLabel).toContain('Kondapur');
+    expect(haryanviFollowUp.json().bookingDraft?.rideOption).toBe('comfort');
   });
 
   it('never auto-dispatches SOS on safety distress and requires valid payload', async () => {
