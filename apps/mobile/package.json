@@ -9,7 +9,7 @@
     "android": "expo start --android",
     "android:rider": "cross-env APP_VARIANT=rider expo start --android",
     "android:driver": "cross-env APP_VARIANT=driver expo start --android",
-    "export:web": "expo export --platform web",
+    "export:web": "expo export --platform web && node ./scripts/inject-pwa-head.mjs",
     "build:android": "expo export --platform android",
     "eas:build:android": "eas build --platform android --profile preview",
     "eas:build:android:production": "eas build --platform android --profile production",
