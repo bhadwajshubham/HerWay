@@ -11,9 +11,17 @@ describe('vehicleVisual domain helpers', () => {
     expect(resolveVehicleVisualKey({ optionId: 'calm' })).toBe('dzire');
   });
 
-  it('maps executive EV models and comfort tier to comfort_ev', () => {
+  it('maps executive luxury models and comfort tier to comfort_ev', () => {
     expect(resolveVehicleVisualKey({ optionId: 'comfort' })).toBe('comfort_ev');
+    expect(resolveVehicleVisualKey({ vehicleName: 'Mercedes-Benz E-Class' })).toBe('comfort_ev');
     expect(resolveVehicleVisualKey({ vehicleName: 'Tata Nexon EV' })).toBe('comfort_ev');
+  });
+
+  it('maps Fortuner SUV and calm tier to mid-tier showcase', () => {
+    expect(resolveVehicleVisualKey({ optionId: 'calm' })).toBe('dzire');
+    expect(resolveVehicleVisualKey({ vehicleName: 'Toyota Fortuner Legender' })).toBe('dzire');
+    expect(getVehicleMeta({ optionId: 'calm' }).modelLabel).toBe('Toyota Fortuner');
+    expect(getVehicleMeta({ optionId: 'comfort' }).modelLabel).toBe('Mercedes-Benz E-Class');
   });
 
   it('maps peer lift and hatchback models to peer_hatchback', () => {

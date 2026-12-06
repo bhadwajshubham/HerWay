@@ -10,14 +10,14 @@ export interface VehicleMeta {
 const VEHICLE_META_MAP: Record<VehicleVisualKey, VehicleMeta> = {
   dzire: {
     key: 'dzire',
-    modelLabel: 'Maruti Swift Dzire',
-    bodyStyle: 'Compact Sedan',
+    modelLabel: 'Toyota Fortuner',
+    bodyStyle: 'Luxury SUV',
     colorHint: 'Pearl White'
   },
   comfort_ev: {
     key: 'comfort_ev',
-    modelLabel: 'Executive EV Sedan',
-    bodyStyle: 'Whisper-Quiet EV',
+    modelLabel: 'Mercedes-Benz E-Class',
+    bodyStyle: 'Executive Sedan',
     colorHint: 'Obsidian Silver'
   },
   peer_hatchback: {
@@ -37,10 +37,10 @@ export function resolveVehicleVisualKey(input: {
 }): VehicleVisualKey {
   const name = (input.vehicleName ?? '').trim().toLowerCase();
 
-  if (/(dzire|amaze|aura|etios|verito)/.test(name)) {
+  if (/(fortuner|legender|suv|innova|dzire|amaze|aura|etios|verito)/.test(name)) {
     return 'dzire';
   }
-  if (/(ev|electric|nexon|tigorev|atos|city|comfort|executive)/.test(name)) {
+  if (/(mercedes|benz|e-class|s-class|maybach|ev|electric|nexon|tigorev|atos|city|comfort|executive)/.test(name)) {
     return 'comfort_ev';
   }
   if (/(hatch|i20|baleno|altroz|polo|glanza|swift|peer|pool)/.test(name)) {

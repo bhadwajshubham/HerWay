@@ -369,9 +369,12 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const [voiceSpeak, setVoiceSpeak] = useState(true);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [statusNote, setStatusNote] = useState('');
+  const [hasUnreadReply, setHasUnreadReply] = useState(false);
   const [turns, setTurns] = useState<ChatTurn[]>(() => [buildWelcomeTurn(initialLang)]);
   const [hydrated, setHydrated] = useState(false);
 
+  const openRef = useRef(false);
+  openRef.current = open;
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const liveControllerRef = useRef<GeminiLiveController | null>(null);
   const modelTurnSealedRef = useRef(true);
@@ -468,6 +471,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       return nextPersona;
     });
     hapticLight();
+    setHasUnreadReply(false);
     setOpen(true);
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 60);
   }, [language]);
@@ -643,6 +647,9 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
           }
         ]);
         streamRevealTurn(turnId, cleanReply);
+        if (!openRef.current) {
+          setHasUnreadReply(true);
+        }
 
         if (voiceSpeak) {
           speakText(cleanReply, parsed.speechLocale, setSpeaking, parsed.audioBase64Wav);
@@ -1530,6 +1537,38 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
           ) : null}
         </View>
       </AppleBottomSheet>
+
+      {!open && (sending || speaking || hasUnreadReply) ? (
+        <SpringPressable
+          onPress={() => openConcierge({ persona, pickupLabel: pickupHint, modeHint })}
+          accessibilityRole="button"
+          accessibilityLabel="Open Mila active message"
+          style={[
+            styles.floatingActivePill,
+            {
+              backgroundColor: theme.color.ctaBg,
+              borderColor: theme.color.glassSpecular
+            }
+          ]}
+        >
+          <View style={[styles.floatingDot, { backgroundColor: theme.color.safe }]} />
+          <MessageSquare size={14} color={theme.color.ctaText} />
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.floatingActiveText,
+              { color: theme.color.ctaText, fontFamily: theme.font.bold }
+            ]}
+          >
+            {sending
+              ? 'Mila is replying… · Open'
+              : speaking
+                ? 'Mila speaking… · Open'
+                : 'Mila replied · Tap to view'}
+          </Text>
+          <ArrowRight size={13} color={theme.color.ctaText} />
+        </SpringPressable>
+      ) : null}
     </ConciergeSheetContext.Provider>
   );
 }
@@ -1782,5 +1821,27 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center'
+  },
+  floatingActivePill: {
+    position: 'absolute',
+    bottom: 92,
+    alignSelf: 'center',
+    zIndex: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1
+  },
+  floatingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5
+  },
+  floatingActiveText: {
+    fontSize: 12.5,
+    letterSpacing: -0.1
   }
 });

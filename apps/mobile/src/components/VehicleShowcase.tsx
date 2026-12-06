@@ -1,7 +1,7 @@
 import { Image, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 import { ShieldCheck } from 'lucide-react-native';
-import dzireSedanImg from '../../assets/cars/dzire-sedan.png';
-import comfortEvImg from '../../assets/cars/comfort-ev.png';
+import fortunerSuvImg from '../../assets/cars/fortuner-suv.png';
+import mercedesSedanImg from '../../assets/cars/mercedes-sedan.png';
 import peerHatchbackImg from '../../assets/cars/peer-hatchback.png';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -11,13 +11,13 @@ import {
 } from '../domain/vehicleVisual';
 
 const STUDIO_CAR_ASSETS: Record<VehicleVisualKey, ImageSourcePropType> = {
-  dzire: dzireSedanImg,
-  comfort_ev: comfortEvImg,
+  dzire: fortunerSuvImg,
+  comfort_ev: mercedesSedanImg,
   peer_hatchback: peerHatchbackImg
 };
 
 export interface VehicleShowcaseProps {
-  variant: 'thumbnail' | 'hero';
+  variant: 'thumbnail' | 'hero' | 'compact';
   optionId?: string;
   vehicleName?: string;
   plate?: string;
@@ -59,6 +59,50 @@ export function VehicleShowcase({
   }
 
   const formattedPlate = plate ? formatVehiclePlate(plate) : null;
+
+  if (variant === 'compact') {
+    return (
+      <View
+        style={[
+          styles.compactCard,
+          {
+            backgroundColor: '#111216',
+            borderColor: theme.color.border
+          }
+        ]}
+      >
+        <View style={styles.compactImageWrap}>
+          <Image
+            source={source}
+            resizeMode="cover"
+            accessibilityLabel={
+              formattedPlate
+                ? `${meta.modelLabel} car with license plate ${formattedPlate}`
+                : `${meta.modelLabel} preview`
+            }
+            style={styles.heroImage}
+          />
+        </View>
+        <View style={styles.compactFooter}>
+          <Text
+            numberOfLines={1}
+            style={[styles.compactModelText, { color: theme.color.ink, fontFamily: theme.font.bold }]}
+          >
+            {meta.modelLabel}
+          </Text>
+          {formattedPlate ? (
+            <Text style={[styles.compactPlateText, { fontFamily: theme.font.bold }]}>
+              {formattedPlate}
+            </Text>
+          ) : (
+            <Text style={[styles.compactSubText, { color: theme.color.muted, fontFamily: theme.font.semibold }]}>
+              {meta.bodyStyle}
+            </Text>
+          )}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View
@@ -194,10 +238,40 @@ const styles = StyleSheet.create({
   },
   heroImageFrame: {
     width: '100%',
-    aspectRatio: 16 / 9,
-    maxHeight: 190,
+    aspectRatio: 21 / 9,
+    maxHeight: 132,
     position: 'relative',
     backgroundColor: '#111216'
+  },
+  compactCard: {
+    width: 144,
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+    flexShrink: 0
+  },
+  compactImageWrap: {
+    width: '100%',
+    height: 76,
+    backgroundColor: '#111216'
+  },
+  compactFooter: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    gap: 2
+  },
+  compactModelText: {
+    fontSize: 11.5,
+    letterSpacing: -0.2
+  },
+  compactPlateText: {
+    color: '#D4AF37',
+    fontSize: 10.5,
+    letterSpacing: 0.4,
+    fontVariant: ['tabular-nums']
+  },
+  compactSubText: {
+    fontSize: 10
   },
   heroImage: {
     width: '100%',

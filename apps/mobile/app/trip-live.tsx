@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Platform,
   SafeAreaView,
@@ -446,18 +445,54 @@ export default function TripLiveScreen() {
           </SpringPressable>
 
           <View style={styles.topRightRow}>
-            <View style={styles.womenOnlyPill}>
-              <ShieldCheck size={14} color={theme.color.safe} />
-              <Text style={styles.womenOnlyText}>WOMEN-ONLY</Text>
-            </View>
+            {ride ? (
+              <SpringPressable
+                haptic="light"
+                onPress={() => {
+                  hapticSuccess();
+                  void handleShare();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={ride.notifyFamily ? 'Share family pass' : 'Share trip'}
+                style={styles.topActionPill}
+              >
+                <Share2 size={13} color={theme.color.safe} />
+                <Text style={styles.topActionText}>
+                  {ride.notifyFamily ? 'Family pass' : 'Share'}
+                </Text>
+              </SpringPressable>
+            ) : null}
+
+            {canCancel ? (
+              <SpringPressable
+                haptic="light"
+                onPress={handleCancel}
+                disabled={cancelling}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel ride"
+                style={[styles.topCancelPill, cancelling && styles.disabledBtn]}
+              >
+                <Text style={styles.topCancelText}>
+                  {cancelling ? '...' : 'Cancel'}
+                </Text>
+              </SpringPressable>
+            ) : null}
+
             <SosShieldButton compact />
           </View>
         </View>
 
+        {shareNote ? (
+          <View style={[styles.guardianConfirmedCard, { marginTop: 10 }]}>
+            <CheckCircle2 size={16} color={theme.color.safe} />
+            <Text style={styles.pinHint}>{shareNote}</Text>
+          </View>
+        ) : null}
+
         <FadeIn delay={40}>
           <View style={styles.mapWrapper}>
             <OpenStreetMap
-              height={guardianActive ? 260 : 230}
+              height={guardianActive ? 225 : 184}
               latitude={liveFix?.point.lat ?? (ride ? safePickupPoint.lat : undefined)}
               longitude={liveFix?.point.lng ?? (ride ? safePickupPoint.lng : undefined)}
               pickup={ride ? safePickupPoint : undefined}
@@ -678,64 +713,6 @@ export default function TripLiveScreen() {
               </FadeIn>
             ) : null}
 
-            {ride.captain ? (
-              <PopIn delay={40}>
-                <View style={styles.card}>
-                  <VehicleShowcase
-                    variant="hero"
-                    vehicleName={ride.captain.vehicle}
-                    plate={ride.captain.plate}
-                    badgeText={
-                      ride.captain.womenCaptain
-                        ? 'Women Captain · Verified Vehicle'
-                        : 'Verified Vehicle'
-                    }
-                  />
-                  <View style={styles.captainRow}>
-                    <UserAvatar
-                      uri={ride.captain.photoURL}
-                      name={ride.captain.displayName}
-                      size={46}
-                    />
-                    <View style={styles.captainInfo}>
-                      <View style={styles.captainNameRow}>
-                        <Text style={styles.captainName}>{ride.captain.displayName}</Text>
-                        <CheckCircle2 size={15} color={theme.color.teal} />
-                      </View>
-                      <View style={styles.ratingRow}>
-                        <Star
-                          size={13}
-                          color={theme.color.orange}
-                          fill={theme.color.orange}
-                        />
-                        <Text style={styles.ratingText}>
-                          {ride.captain.rating.toFixed(1)} ·{' '}
-                          {ride.captain.womenCaptain ? 'Women Captain' : 'Verified Captain'} ·{' '}
-                          {ride.captain.vehicle}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                </View>
-              </PopIn>
-            ) : ride.status === 'SEARCHING' ? (
-              <FadeIn delay={40}>
-                <View style={styles.card}>
-                  <VehicleShowcase
-                    variant="hero"
-                    optionId={
-                      ride.note?.toLowerCase().includes('comfort')
-                        ? 'comfort'
-                        : ride.note?.toLowerCase().includes('peer')
-                          ? 'peer'
-                          : 'calm'
-                    }
-                    badgeText="Matching Verified Captain..."
-                  />
-                </View>
-              </FadeIn>
-            ) : null}
-
             {showStartPin ? (
               <PopIn delay={60}>
                 <View style={styles.pinCard}>
@@ -780,6 +757,32 @@ export default function TripLiveScreen() {
 
                 <Text style={[styles.mutedText, styles.spacedEight]}>{meta.detail}</Text>
 
+                {ride.captain ? (
+                  <View style={[styles.captainRow, styles.spacedFourteen]}>
+                    <UserAvatar
+                      uri={ride.captain.photoURL}
+                      name={ride.captain.displayName}
+                      size={40}
+                    />
+                    <View style={styles.captainInfo}>
+                      <View style={styles.captainNameRow}>
+                        <Text style={styles.captainName}>{ride.captain.displayName}</Text>
+                        <CheckCircle2 size={14} color={theme.color.teal} />
+                      </View>
+                      <View style={styles.ratingRow}>
+                        <Star
+                          size={12}
+                          color={theme.color.orange}
+                          fill={theme.color.orange}
+                        />
+                        <Text style={styles.ratingText}>
+                          {ride.captain.rating.toFixed(1)} · {ride.captain.vehicle}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                ) : null}
+
                 {meta.stepIndex >= 0 ? (
                   <View style={styles.stepperContainer}>
                     {TRIP_STEPS.map((label, idx) => {
@@ -816,31 +819,46 @@ export default function TripLiveScreen() {
 
                 <View style={styles.divider} />
 
-                <View style={styles.routeContainer}>
-                  <View style={styles.routeRow}>
-                    <View style={styles.routeRail}>
-                      <View style={[styles.routeDot, { backgroundColor: theme.color.teal }]} />
-                      <View style={styles.routeConnector} />
+                <View style={styles.routeAndVehicleRow}>
+                  <View style={styles.routeColumn}>
+                    <View style={styles.routeRow}>
+                      <View style={styles.routeRail}>
+                        <View style={[styles.routeDot, { backgroundColor: theme.color.teal }]} />
+                        <View style={styles.routeConnector} />
+                      </View>
+                      <View style={styles.routeTextWrap}>
+                        <Text style={styles.microLabel}>PICKUP</Text>
+                        <Text style={styles.routeAddress} numberOfLines={1}>
+                          {ride.pickup}
+                        </Text>
+                      </View>
                     </View>
-                    <View style={styles.routeTextWrap}>
-                      <Text style={styles.microLabel}>PICKUP</Text>
-                      <Text style={styles.routeAddress} numberOfLines={1}>
-                        {ride.pickup}
-                      </Text>
+
+                    <View style={[styles.routeRow, styles.spacedFour]}>
+                      <View style={styles.routeRail}>
+                        <View style={[styles.routeDot, { backgroundColor: theme.color.orange }]} />
+                      </View>
+                      <View style={styles.routeTextWrap}>
+                        <Text style={styles.microLabel}>DROPOFF</Text>
+                        <Text style={styles.routeAddress} numberOfLines={1}>
+                          {ride.dropoff}
+                        </Text>
+                      </View>
                     </View>
                   </View>
 
-                  <View style={[styles.routeRow, styles.spacedFour]}>
-                    <View style={styles.routeRail}>
-                      <View style={[styles.routeDot, { backgroundColor: theme.color.orange }]} />
-                    </View>
-                    <View style={styles.routeTextWrap}>
-                      <Text style={styles.microLabel}>DROPOFF</Text>
-                      <Text style={styles.routeAddress} numberOfLines={1}>
-                        {ride.dropoff}
-                      </Text>
-                    </View>
-                  </View>
+                  <VehicleShowcase
+                    variant="compact"
+                    vehicleName={ride.captain?.vehicle}
+                    plate={ride.captain?.plate}
+                    optionId={
+                      ride.rideCategory === 'premium'
+                        ? 'comfort'
+                        : ride.note?.toLowerCase().includes('peer')
+                          ? 'peer'
+                          : 'calm'
+                    }
+                  />
                 </View>
 
                 <View style={styles.metaRow}>
@@ -890,29 +908,7 @@ export default function TripLiveScreen() {
                     </Text>
                   </SpringPressable>
                 )}
-
-                <SpringPressable
-                  haptic="light"
-                  onPress={() => {
-                    hapticSuccess();
-                    void handleShare();
-                  }}
-                  accessibilityRole="button"
-                  style={styles.actionTile}
-                >
-                  <Share2 size={20} color={theme.color.safe} />
-                  <Text style={styles.actionLabel}>
-                    {ride.notifyFamily ? 'Family pass' : 'Share trip'}
-                  </Text>
-                </SpringPressable>
               </View>
-
-              {shareNote ? (
-                <View style={[styles.guardianConfirmedCard, { marginTop: 10 }]}>
-                  <CheckCircle2 size={16} color={theme.color.safe} />
-                  <Text style={styles.pinHint}>{shareNote}</Text>
-                </View>
-              ) : null}
 
               {(ride.safeStepWait || ride.vibePreset !== 'calm' || ride.privacyDrop || ride.status === 'IN_TRANSIT') ? (
                 <View style={styles.quickChipsRow}>
@@ -972,21 +968,6 @@ export default function TripLiveScreen() {
                 </View>
               ) : null}
             </FadeIn>
-
-            {canCancel ? (
-              <SpringPressable
-                onPress={handleCancel}
-                disabled={cancelling}
-                accessibilityRole="button"
-                style={[styles.cancelButton, cancelling && styles.disabledBtn]}
-              >
-                {cancelling ? (
-                  <ActivityIndicator size="small" color={theme.color.danger} />
-                ) : (
-                  <Text style={styles.cancelText}>Cancel ride</Text>
-                )}
-              </SpringPressable>
-            ) : null}
 
             {ride.status === 'COMPLETED' && receiptQuote && !guardianActive ? (
               <FadeIn delay={100}>
@@ -1218,22 +1199,34 @@ function createStyles(theme: AppTheme) {
     alignItems: 'center',
     justifyContent: 'center'
   },
-  womenOnlyPill: {
+  topActionPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     borderRadius: theme.radius.pill,
     backgroundColor: theme.color.safeSoft,
     borderWidth: 1,
     borderColor: theme.color.safeBorder,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 7
   },
-  womenOnlyText: {
+  topActionText: {
     color: theme.color.safe,
-    fontSize: 11,
-    fontFamily: theme.font.bold,
-    letterSpacing: 0.4
+    fontSize: 12,
+    fontFamily: theme.font.bold
+  },
+  topCancelPill: {
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.sosSoft,
+    borderWidth: 1,
+    borderColor: theme.color.sosBorder,
+    paddingHorizontal: 11,
+    paddingVertical: 7
+  },
+  topCancelText: {
+    color: theme.color.sosSubtext,
+    fontSize: 12,
+    fontFamily: theme.font.bold
   },
   mapWrapper: {
     marginTop: 16,
@@ -1406,6 +1399,17 @@ function createStyles(theme: AppTheme) {
     marginVertical: 14
   },
   routeContainer: {
+    gap: 2
+  },
+  routeAndVehicleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12
+  },
+  routeColumn: {
+    flex: 1,
+    minWidth: 0,
     gap: 2
   },
   routeRow: {

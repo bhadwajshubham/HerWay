@@ -83,7 +83,7 @@ export default function CaptainScreen() {
   const [rides, setRides] = useState<RideWithPin[]>([]);
   const [captainRides, setCaptainRides] = useState<RideWithPin[]>([]);
   const [loadingRides, setLoadingRides] = useState(true);
-  const [vehicle, setVehicle] = useState('Maruti Swift Dzire');
+  const [vehicle, setVehicle] = useState('Toyota Fortuner');
   const [plate, setPlate] = useState('TS 09 HW 2026');
   const [pinInput, setPinInput] = useState('');
   const [gpsLive, setGpsLive] = useState(false);

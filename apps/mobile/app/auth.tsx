@@ -98,7 +98,7 @@ export default function AuthScreen() {
       await ensureCaptainProfile(currentUser.uid, {
         displayName: currentUser.displayName ?? (fullName.trim() || 'Verified Captain'),
         photoURL: currentUser.photoURL ?? null,
-        vehicle: 'Maruti Swift Dzire',
+        vehicle: 'Toyota Fortuner',
         plate: 'TS 09 HW 2026'
       }).catch(() => undefined);
       router.replace('/captain');

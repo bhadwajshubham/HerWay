@@ -468,8 +468,8 @@ export default function RideOptionsScreen() {
                 option.id === 'peer'
                   ? `${option.eta} min · Verified Hatchback · Co-commuter`
                   : option.id === 'calm'
-                    ? `${option.eta} min · Swift Dzire · ${dropoffClock} drop-off`
-                    : `${option.eta} min · Executive EV · ${dropoffClock} drop-off`;
+                    ? `${option.eta} min · Toyota Fortuner · ${dropoffClock} drop-off`
+                    : `${option.eta} min · Mercedes-Benz · ${dropoffClock} drop-off`;
 
               return (
                 <SpringPressable

@@ -530,7 +530,7 @@ export default function ProfileScreen() {
                   void ensureCaptainProfile(identity.uid, {
                     displayName: resolvedDisplayName,
                     photoURL: user?.photoURL ?? null,
-                    vehicle: 'Maruti Swift Dzire',
+                    vehicle: 'Toyota Fortuner',
                     plate: 'TS 09 HW 2026'
                   }).catch(() => undefined);
                 }
