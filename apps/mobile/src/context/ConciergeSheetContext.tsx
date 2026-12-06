@@ -254,6 +254,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const [liveCallState, setLiveCallState] = useState<'idle' | 'connecting' | 'connected'>('idle');
   const [voiceSpeak, setVoiceSpeak] = useState(true);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
+  const [liveAudioModel, setLiveAudioModel] = useState<string>('gemini-4-live');
   const [liveAudioActive, setLiveAudioActive] = useState(false);
   const [statusNote, setStatusNote] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([
@@ -287,9 +288,12 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       const apiUrl = getApiUrl();
       void fetch(`${apiUrl}/api/v1/concierge/status`)
         .then((res) => (res.ok ? res.json() : null))
-        .then((data: { geminiConfigured?: boolean } | null) => {
+        .then((data: { geminiConfigured?: boolean; liveAudioModel?: string } | null) => {
           if (!cancelled && data && typeof data.geminiConfigured === 'boolean') {
             setGeminiConfigured(data.geminiConfigured);
+            if (typeof data.liveAudioModel === 'string' && data.liveAudioModel.length > 0) {
+              setLiveAudioModel(data.liveAudioModel);
+            }
           }
         })
         .catch(() => undefined);
@@ -413,6 +417,9 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
         setGeminiConfigured(parsed.provider === 'gemini');
         if (parsed.audioBase64Wav) {
           setLiveAudioActive(true);
+          if (parsed.liveAudioModel) {
+            setLiveAudioModel(parsed.liveAudioModel);
+          }
         }
 
         const turnId = `a-${Date.now().toString(36)}`;
@@ -507,6 +514,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
               onReady: () => {
                 setLiveCallState('connected');
                 setLiveAudioActive(true);
+                setLiveAudioModel(parsedToken.model);
                 setGeminiConfigured(true);
                 hapticSuccess();
               },
@@ -695,7 +703,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
             : speaking
               ? `${voiceName} Speaking...`
               : liveAudioActive
-                ? `Gemini 3.8 Live · ${voiceName}`
+                ? `${liveAudioModel === 'gemini-4-live' ? 'Gemini 4 Live' : liveAudioModel === 'gemini-3.8-live' ? 'Gemini 3.8 Live' : 'Gemini Live'} · ${voiceName}`
                 : geminiConfigured
                   ? `Live Ready · ${voiceName}`
                   : 'Multilingual AI';

@@ -25,7 +25,7 @@ describe('concierge AI contracts', () => {
     expect(
       ConciergeResponseSchema.safeParse({
         provider: 'fallback',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         detectedLanguage: 'te',
         replyText: 'HITEC City ki ride Siddham ga undi.',
         speechLocale: 'te-IN',

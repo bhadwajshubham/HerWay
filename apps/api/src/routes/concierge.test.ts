@@ -8,7 +8,7 @@ describe('concierge AI routes', () => {
     expect(res.statusCode).toBe(200);
     const json = res.json();
     expect(json.supportedLanguages).toEqual(['en', 'hi', 'pa', 'hr', 'te']);
-    expect(json.liveAudioModel).toBe('gemini-3.8-live');
+    expect(json.liveAudioModel).toBe('gemini-4-live');
     expect(json.defaultVoice).toBe('Zephyr');
     expect(json.availableVoices).toEqual(['Zephyr', 'Aoede', 'Leda']);
     expect(json).not.toHaveProperty('GEMINI_API_KEY');

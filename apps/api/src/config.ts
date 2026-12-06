@@ -11,7 +11,7 @@ const ConfigSchema = z
     RIDER_AGREEMENT_ENABLED: z.enum(['true', 'false']).default('false'),
     GEMINI_API_KEY: z.string().min(10).optional(),
     GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
-    GEMINI_LIVE_MODEL: z.string().default('gemini-3.8-live'),
+    GEMINI_LIVE_MODEL: z.string().default('gemini-4-live'),
     FIREBASE_PROJECT_ID: z.string().optional(),
     FIREBASE_CLIENT_EMAIL: z.string().optional(),
     FIREBASE_PRIVATE_KEY: z.string().optional(),
