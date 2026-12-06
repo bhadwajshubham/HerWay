@@ -12,6 +12,7 @@ import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useAuth } from '../src/firebase/useAuth';
+import { getStoredUserRole } from '../src/auth/userRole';
 import { ThemeProvider, useTheme } from '../src/context/ThemeContext';
 import { SafetySheetProvider } from '../src/context/SafetySheetContext';
 import { ConciergeSheetProvider } from '../src/context/ConciergeSheetContext';
@@ -47,7 +48,7 @@ function AppShell() {
     if (!user && !onAuthRoute) {
       router.replace('/auth');
     } else if (user && onAuthRoute) {
-      router.replace('/');
+      router.replace(getStoredUserRole(user.uid) === 'captain' ? '/captain' : '/');
     }
   }, [fontsLoaded, fontError, loading, configured, user, pathname, router]);
 

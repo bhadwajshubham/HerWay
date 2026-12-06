@@ -169,6 +169,7 @@ export default function AuthScreen() {
     }
     setStatus('Verifying code...');
     setIsErrorStatus(false);
+    setStoredUserRole(selectedRole);
     setBusy(true);
     try {
       const credential = await confirmation.confirm(cleanOtp);
@@ -189,6 +190,7 @@ export default function AuthScreen() {
     if (busy) return;
     setStatus('');
     setIsErrorStatus(false);
+    setStoredUserRole(selectedRole);
     setBusy(true);
     try {
       const credential = await createFirebaseGoogleProvider().signIn();

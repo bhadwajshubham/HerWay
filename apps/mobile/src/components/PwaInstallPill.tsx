@@ -71,7 +71,7 @@ export function PwaInstallPill() {
     setHint(
       isIosSafari()
         ? 'Tap the Share button in Safari, then choose "Add to Home Screen".'
-        : 'Open your browser menu and select "Install HerWay" or "Add to Home Screen".'
+        : 'Open your browser menu and tap "Install app" or "Add to Home Screen" (use a regular tab, not Incognito).'
     );
   };
 

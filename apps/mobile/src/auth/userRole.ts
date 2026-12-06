@@ -22,6 +22,10 @@ function readRoleFromStorage(uid?: string): UserRole {
   }
 }
 
+export function getStoredUserRole(uid?: string): UserRole {
+  return readRoleFromStorage(uid);
+}
+
 export function setStoredUserRole(role: UserRole, uid?: string): void {
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
     try {
