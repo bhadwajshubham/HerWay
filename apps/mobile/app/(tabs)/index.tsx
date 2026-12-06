@@ -23,10 +23,10 @@ import {
   KeyRound,
   Lightbulb,
   MapPin,
+  Navigation,
   PhoneCall,
   Search,
   ShieldCheck,
-  Sparkles,
   TrainFront,
   Users
 } from 'lucide-react-native';
@@ -490,7 +490,7 @@ export default function HomeScreen() {
                   })
                 }
                 accessibilityRole="button"
-                accessibilityLabel="Talk to Mila 1-to-1 Gemini Live buddy"
+                accessibilityLabel="Call or message Mila ride buddy"
                 style={[
                   styles.saathiOrbBtn,
                   {
@@ -929,7 +929,7 @@ export default function HomeScreen() {
                   }
                 ]}
               >
-                <Sparkles
+                <Navigation
                   size={16}
                   color={active ? theme.color.ink : theme.color.textSecondary}
                 />

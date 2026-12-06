@@ -21,11 +21,11 @@ import {
 import { useRouter } from 'expo-router';
 import {
   ArrowRight,
-  AudioLines,
+  MessageSquare,
+  PhoneCall,
   PhoneOff,
   Send,
   ShieldAlert,
-  Sparkles,
   Volume2,
   VolumeX,
   X
@@ -81,12 +81,36 @@ const WEB_INPUT_RESET: TextStyle | undefined =
 
 const VOICE_PERSONAS: readonly {
   id: ConciergeVoiceName;
-  label: string;
+  shortLabel: string;
 }[] = [
-  { id: 'Zephyr', label: 'Zephyr · Best Friend' },
-  { id: 'Aoede', label: 'Aoede · Warm Calm' },
-  { id: 'Leda', label: 'Leda · Soft Gentle' }
+  { id: 'Zephyr', shortLabel: 'Warm' },
+  { id: 'Aoede', shortLabel: 'Calm' },
+  { id: 'Leda', shortLabel: 'Soft' }
 ];
+
+const WELCOME_BY_LANGUAGE: Record<ConciergeLanguage, string> = {
+  en: 'Hey! Where are we heading today? Tap Call to talk or just type below.',
+  hi: 'Hey! Aaj kahan jaana hai? Call dabao aur baat karo, ya neeche likho.',
+  pa: 'Sat Sri Akal! Ajj kithe jaana ae? Call dabaa ke gall karo ya likho.',
+  hr: 'Ram-ram bhan! Bata aaj kit jaana sai — Call dabake bol ya neeche likh de.',
+  te: 'Hi! Ekkadiki vellali ee roju? Call nokki cheppandi leda kindha type cheyandi.'
+};
+
+const LIVE_LANGUAGE_INSTRUCTION: Record<ConciergeLanguage, string> = {
+  en: '[Language: English] Respond warmly in natural Indian English.',
+  hi: '[Language: Hindi] Speak ONLY in natural everyday Hindi/Hinglish like a close female friend.',
+  pa: '[Language: Punjabi] Speak ONLY in natural everyday Punjabi like a close female friend.',
+  hr: '[Language: Haryanvi] Speak ONLY in authentic natural Haryanvi (e.g. Ram-ram bhan, manne bata kit jaana sai, ibbe kar dyun). Never switch to standard Hindi unless asked.',
+  te: '[Language: Telugu] Speak ONLY in natural everyday Telugu like a close female friend.'
+};
+
+function appendTranscriptChunk(existing: string, chunk: string): string {
+  if (!existing) return chunk.trimStart();
+  if (/^\s/.test(chunk) || /^[,.;!?।]/.test(chunk)) {
+    return `${existing}${chunk}`.replace(/\s{2,}/g, ' ');
+  }
+  return `${existing} ${chunk}`.replace(/\s{2,}/g, ' ');
+}
 
 const LANGUAGE_CHIPS: readonly {
   id: ConciergeLanguage;
@@ -252,18 +276,17 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [liveCallState, setLiveCallState] = useState<'idle' | 'connecting' | 'connected'>('idle');
+  const [micLevel, setMicLevel] = useState(0);
+  const [showCallKeyboard, setShowCallKeyboard] = useState(false);
   const [voiceSpeak, setVoiceSpeak] = useState(true);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
-  const [liveAudioModel, setLiveAudioModel] = useState<string>('gemini-4-live');
-  const [liveAudioActive, setLiveAudioActive] = useState(false);
   const [statusNote, setStatusNote] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       id: 'welcome',
       role: 'mila',
-      text: "Hey — I'm Mila, your ride buddy. Tap the wave orb for a real-time 1-to-1 voice call, or type anytime.",
-      displayText:
-        "Hey — I'm Mila, your ride buddy. Tap the wave orb for a real-time 1-to-1 voice call, or type anytime."
+      text: WELCOME_BY_LANGUAGE.en,
+      displayText: WELCOME_BY_LANGUAGE.en
     }
   ]);
 
@@ -288,12 +311,9 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       const apiUrl = getApiUrl();
       void fetch(`${apiUrl}/api/v1/concierge/status`)
         .then((res) => (res.ok ? res.json() : null))
-        .then((data: { geminiConfigured?: boolean; liveAudioModel?: string } | null) => {
+        .then((data: { geminiConfigured?: boolean } | null) => {
           if (!cancelled && data && typeof data.geminiConfigured === 'boolean') {
             setGeminiConfigured(data.geminiConfigured);
-            if (typeof data.liveAudioModel === 'string' && data.liveAudioModel.length > 0) {
-              setLiveAudioModel(data.liveAudioModel);
-            }
           }
         })
         .catch(() => undefined);
@@ -317,12 +337,33 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
     liveControllerRef.current?.close();
     liveControllerRef.current = null;
     setLiveCallState('idle');
+    setMicLevel(0);
+    setShowCallKeyboard(false);
     recognitionRef.current?.stop();
     setListening(false);
     setSpeaking(false);
     stopAllSpokenAudio();
     setOpen(false);
   }, [stopStreamReveal]);
+
+  const handleSelectLanguage = useCallback(
+    (nextLang: ConciergeLanguage) => {
+      setLanguage(nextLang);
+      setTurns((prev) => {
+        if (prev.length === 1 && prev[0]?.id === 'welcome') {
+          const localized = WELCOME_BY_LANGUAGE[nextLang];
+          return [{ id: 'welcome', role: 'mila', text: localized, displayText: localized }];
+        }
+        return prev;
+      });
+      if (liveCallState === 'connected' && liveControllerRef.current) {
+        liveControllerRef.current.sendTextTurn(
+          `${LIVE_LANGUAGE_INSTRUCTION[nextLang]} Say one quick friendly acknowledgement in this language.`
+        );
+      }
+    },
+    [liveCallState]
+  );
 
   const streamRevealTurn = useCallback(
     (turnId: string, fullText: string) => {
@@ -415,12 +456,6 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
 
         setLanguage(parsed.detectedLanguage);
         setGeminiConfigured(parsed.provider === 'gemini');
-        if (parsed.audioBase64Wav) {
-          setLiveAudioActive(true);
-          if (parsed.liveAudioModel) {
-            setLiveAudioModel(parsed.liveAudioModel);
-          }
-        }
 
         const turnId = `a-${Date.now().toString(36)}`;
         setTurns((prev) => [
@@ -472,6 +507,8 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       liveControllerRef.current?.close();
       liveControllerRef.current = null;
       setLiveCallState('idle');
+      setMicLevel(0);
+      setShowCallKeyboard(false);
       setSpeaking(false);
       hapticLight();
       return;
@@ -488,11 +525,22 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
 
     if (
       Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
       typeof navigator !== 'undefined' &&
       Boolean(navigator.mediaDevices?.getUserMedia)
     ) {
+      // Pre-warm AudioContext synchronously on tap so browser autoplay policies allow 24kHz audio playback.
+      const WinAudioCtx =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const prewarmAudioCtx = WinAudioCtx ? new WinAudioCtx() : undefined;
+      if (prewarmAudioCtx?.state === 'suspended') {
+        void prewarmAudioCtx.resume().catch(() => undefined);
+      }
+
       try {
         setLiveCallState('connecting');
+        setShowCallKeyboard(false);
         hapticSelection();
         const tokenRes = await fetch(`${getApiUrl()}/api/v1/concierge/live-token`, {
           method: 'POST',
@@ -508,30 +556,36 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
           const tokenPayload: unknown = await tokenRes.json();
           const parsedToken = ConciergeLiveTokenResponseSchema.parse(tokenPayload);
           const controller = await startGeminiLiveSession(
-            { wsUrl: parsedToken.wsUrl, model: parsedToken.model },
+            {
+              wsUrl: parsedToken.wsUrl,
+              model: parsedToken.model,
+              audioContext: prewarmAudioCtx
+            },
             {
               pickupHint,
               onReady: () => {
                 setLiveCallState('connected');
-                setLiveAudioActive(true);
-                setLiveAudioModel(parsedToken.model);
                 setGeminiConfigured(true);
                 hapticSuccess();
+                liveControllerRef.current?.sendTextTurn(
+                  `[Call answered] ${LIVE_LANGUAGE_INSTRUCTION[language]} Greet the rider in 1 brief friendly sentence (under 14 words) and ask where she wants to go.`
+                );
               },
               onSpeakingChange: setSpeaking,
+              onMicLevel: setMicLevel,
               onUserTranscript: (text) => {
                 setTurns((prev) => {
                   const last = prev[prev.length - 1];
                   if (last && last.id.startsWith('live-u-') && last.role === 'user') {
+                    const combined = appendTranscriptChunk(last.text, text);
                     return prev.map((t, idx) =>
-                      idx === prev.length - 1
-                        ? { ...t, text: `${t.text} ${text}`.trim(), displayText: `${t.text} ${text}`.trim() }
-                        : t
+                      idx === prev.length - 1 ? { ...t, text: combined, displayText: combined } : t
                     );
                   }
+                  const initial = text.trim();
                   return [
                     ...prev,
-                    { id: `live-u-${Date.now().toString(36)}`, role: 'user', text, displayText: text }
+                    { id: `live-u-${Date.now().toString(36)}`, role: 'user', text: initial, displayText: initial }
                   ];
                 });
                 setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
@@ -540,16 +594,15 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                 setTurns((prev) => {
                   const last = prev[prev.length - 1];
                   if (last && last.id.startsWith('live-m-') && last.role === 'mila') {
-                    const combined = `${last.text} ${text}`.trim();
+                    const combined = appendTranscriptChunk(last.text, text);
                     return prev.map((t, idx) =>
-                      idx === prev.length - 1
-                        ? { ...t, text: combined, displayText: combined }
-                        : t
+                      idx === prev.length - 1 ? { ...t, text: combined, displayText: combined } : t
                     );
                   }
+                  const initial = text.trim();
                   return [
                     ...prev,
-                    { id: `live-m-${Date.now().toString(36)}`, role: 'mila', text, displayText: text }
+                    { id: `live-m-${Date.now().toString(36)}`, role: 'mila', text: initial, displayText: initial }
                   ];
                 });
                 setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
@@ -581,10 +634,14 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
               onError: (msg) => {
                 setStatusNote(msg);
                 setLiveCallState('idle');
+                setMicLevel(0);
+                setShowCallKeyboard(false);
                 liveControllerRef.current = null;
               },
               onClose: () => {
                 setLiveCallState('idle');
+                setMicLevel(0);
+                setShowCallKeyboard(false);
                 setSpeaking(false);
                 liveControllerRef.current = null;
               }
@@ -593,8 +650,12 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
           liveControllerRef.current = controller;
           return;
         }
+        void prewarmAudioCtx?.close().catch(() => undefined);
       } catch (err) {
+        void prewarmAudioCtx?.close().catch(() => undefined);
         setLiveCallState('idle');
+        setMicLevel(0);
+        setShowCallKeyboard(false);
         liveControllerRef.current = null;
         if (err instanceof Error && err.name === 'NotAllowedError') {
           setStatusNote('Microphone permission denied — allow mic access or type below.');
@@ -689,24 +750,28 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       ? latestTurn.response.suggestions
       : [selectedChip.sample];
 
+  const selectedVoice = VOICE_PERSONAS.find((v) => v.id === voiceName) ?? VOICE_PERSONAS[0]!;
+  const cycleVoicePersona = useCallback(() => {
+    hapticSelection();
+    const currentIndex = VOICE_PERSONAS.findIndex((v) => v.id === voiceName);
+    const nextPersona = VOICE_PERSONAS[(currentIndex + 1) % VOICE_PERSONAS.length]!;
+    setVoiceName(nextPersona.id);
+  }, [voiceName]);
+
   const liveActivityLabel =
     liveCallState === 'connecting'
-      ? 'Connecting Live...'
+      ? 'Connecting call…'
       : liveCallState === 'connected'
         ? speaking
-          ? `Mila Speaking · ${voiceName}`
-          : `1-to-1 Live · ${voiceName}`
+          ? 'Mila speaking'
+          : `On call · ${selectedChip.label}`
         : listening
-          ? 'Listening...'
+          ? 'Listening…'
           : sending
-            ? 'Thinking...'
+            ? 'Replying…'
             : speaking
-              ? `${voiceName} Speaking...`
-              : liveAudioActive
-                ? `${liveAudioModel === 'gemini-4-live' ? 'Gemini 4 Live' : liveAudioModel === 'gemini-3.8-live' ? 'Gemini 3.8 Live' : 'Gemini Live'} · ${voiceName}`
-                : geminiConfigured
-                  ? `Live Ready · ${voiceName}`
-                  : 'Multilingual AI';
+              ? 'Speaking…'
+              : `Ride Buddy · ${selectedChip.label}`;
 
   const contextValue = useMemo<ConciergeSheetContextValue>(
     () => ({ openConcierge, closeConcierge }),
@@ -719,61 +784,64 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
 
       <AppleBottomSheet visible={open} onClose={closeConcierge} maxHeight={640}>
         <View style={styles.sheetWrap}>
-          {/* Gemini Aura Header */}
+          {/* Clean Human Buddy Header */}
           <View style={styles.headerRow}>
-            <View style={styles.titleBlock}>
-              <View style={styles.titleLine}>
-                <Pulse>
-                  <View
-                    style={[
-                      styles.sparkOrb,
-                      {
-                        backgroundColor: listening
-                          ? theme.color.sosSoft
-                          : theme.color.primarySoft,
-                        borderColor: listening
-                          ? theme.color.sosBorder
-                          : theme.color.primaryBorder
-                      }
-                    ]}
-                  >
-                    <Sparkles
-                      size={15}
-                      color={listening ? theme.color.sosSubtext : theme.color.indigo}
-                    />
-                  </View>
-                </Pulse>
-                <Text
-                  style={[styles.title, { color: theme.color.ink, fontFamily: theme.font.bold }]}
-                >
-                  Mila · Buddy
-                </Text>
+            <View style={styles.buddyIdentity}>
+              <Pulse>
                 <View
                   style={[
-                    styles.providerPill,
+                    styles.avatarBadge,
                     {
-                      backgroundColor: geminiConfigured
-                        ? theme.color.safeSoft
-                        : theme.color.surfaceElevated,
-                      borderColor: geminiConfigured ? theme.color.safeBorder : theme.color.border
+                      backgroundColor:
+                        liveCallState === 'connected'
+                          ? theme.color.safeSoft
+                          : theme.color.surfaceElevated,
+                      borderColor:
+                        liveCallState === 'connected'
+                          ? theme.color.safeBorder
+                          : theme.color.borderDark
                     }
                   ]}
                 >
+                  <Text
+                    style={[
+                      styles.avatarLetter,
+                      {
+                        color: liveCallState === 'connected' ? theme.color.safe : theme.color.ink,
+                        fontFamily: theme.font.bold
+                      }
+                    ]}
+                  >
+                    M
+                  </Text>
+                </View>
+              </Pulse>
+              <View style={styles.titleBlock}>
+                <Text
+                  style={[styles.title, { color: theme.color.ink, fontFamily: theme.font.bold }]}
+                >
+                  Mila
+                </Text>
+                <View style={styles.statusSubRow}>
                   <BreathingDot
                     color={
-                      listening
-                        ? theme.color.sos
-                        : geminiConfigured
-                          ? theme.color.safe
-                          : theme.color.indigo
+                      liveCallState === 'connected'
+                        ? theme.color.safe
+                        : listening || liveCallState === 'connecting'
+                          ? theme.color.sos
+                          : theme.color.champagne
                     }
                     size={6}
                   />
                   <Text
+                    numberOfLines={1}
                     style={[
-                      styles.providerText,
+                      styles.subtitle,
                       {
-                        color: geminiConfigured ? theme.color.safe : theme.color.textSecondary,
+                        color:
+                          liveCallState === 'connected'
+                            ? theme.color.safe
+                            : theme.color.textSecondary,
                         fontFamily: theme.font.semibold
                       }
                     ]}
@@ -782,14 +850,27 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                   </Text>
                 </View>
               </View>
-              <Text
-                style={[styles.subtitle, { color: theme.color.muted, fontFamily: theme.font.regular }]}
-              >
-                Speak or refine naturally · English, हिंदी, ਪੰਜਾਬੀ, हरियाणवी, తెలుగు
-              </Text>
             </View>
 
             <View style={styles.headerActions}>
+              <SpringPressable
+                onPress={cycleVoicePersona}
+                accessibilityRole="button"
+                accessibilityLabel={`Voice tone: ${selectedVoice.shortLabel}. Tap to change`}
+                style={[
+                  styles.toneChip,
+                  { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.toneChipText,
+                    { color: theme.color.textSecondary, fontFamily: theme.font.semibold }
+                  ]}
+                >
+                  {selectedVoice.shortLabel}
+                </Text>
+              </SpringPressable>
               <SpringPressable
                 onPress={() => {
                   const next = !voiceSpeak;
@@ -807,9 +888,9 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                 ]}
               >
                 {voiceSpeak ? (
-                  <Volume2 size={16} color={theme.color.ink} />
+                  <Volume2 size={15} color={theme.color.ink} />
                 ) : (
-                  <VolumeX size={16} color={theme.color.muted} />
+                  <VolumeX size={15} color={theme.color.muted} />
                 )}
               </SpringPressable>
               <SpringPressable
@@ -821,12 +902,12 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                   { backgroundColor: theme.color.surfaceRaised, borderColor: theme.color.border }
                 ]}
               >
-                <X size={16} color={theme.color.ink} />
+                <X size={15} color={theme.color.ink} />
               </SpringPressable>
             </View>
           </View>
 
-          {/* Language + Female Voice Switcher */}
+          {/* Focused Language Selector */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -838,7 +919,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                 <SpringPressable
                   key={chip.id}
                   haptic="selection"
-                  onPress={() => setLanguage(chip.id)}
+                  onPress={() => handleSelectLanguage(chip.id)}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                   style={[
@@ -859,38 +940,6 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                     ]}
                   >
                     {chip.label}
-                  </Text>
-                </SpringPressable>
-              );
-            })}
-
-            {VOICE_PERSONAS.map((persona) => {
-              const active = voiceName === persona.id;
-              return (
-                <SpringPressable
-                  key={persona.id}
-                  haptic="selection"
-                  onPress={() => setVoiceName(persona.id)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  style={[
-                    styles.langPill,
-                    {
-                      backgroundColor: active ? theme.color.primarySoft : theme.color.surfaceRaised,
-                      borderColor: active ? theme.color.primaryBorder : theme.color.border
-                    }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.langPillText,
-                      {
-                        color: active ? theme.color.indigo : theme.color.muted,
-                        fontFamily: theme.font.semibold
-                      }
-                    ]}
-                  >
-                    {persona.label}
                   </Text>
                 </SpringPressable>
               );
@@ -947,7 +996,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                       >
                         <Volume2 size={12} color={theme.color.muted} />
                         <Text style={[styles.replayText, { color: theme.color.muted }]}>
-                          {turn.audioBase64Wav ? 'Gemini Voice' : 'Listen'}
+                          {turn.audioBase64Wav ? 'Play voice' : 'Listen'}
                         </Text>
                       </SpringPressable>
                     ) : null}
@@ -1105,86 +1154,143 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
             </Text>
           ) : null}
 
-          {/* Voice + Input Bar */}
-          <View style={styles.inputRow}>
-            <SpringPressable
-              onPress={() => void toggleVoiceCapture()}
-              accessibilityRole="button"
-              accessibilityLabel={
-                liveCallState !== 'idle'
-                  ? 'End live 1-to-1 voice call with Mila'
-                  : 'Start live 1-to-1 Gemini Live voice call with Mila'
-              }
+          {/* Live Call Controls + Input Bar */}
+          {liveCallState !== 'idle' ? (
+            <View
               style={[
-                styles.micBtn,
-                {
-                  backgroundColor:
-                    liveCallState === 'connected'
-                      ? theme.color.safe
-                      : liveCallState === 'connecting' || listening
-                        ? theme.color.sos
-                        : theme.color.ctaBg,
-                  borderColor:
-                    liveCallState === 'connected'
-                      ? theme.color.safe
-                      : liveCallState === 'connecting' || listening
-                        ? theme.color.sos
-                        : theme.color.ctaBg
-                }
-              ]}
-            >
-              {liveCallState !== 'idle' ? (
-                <PhoneOff size={17} color="#FFFFFF" />
-              ) : (
-                <AudioLines size={19} color={theme.color.ctaText} />
-              )}
-            </SpringPressable>
-
-            <TextInput
-              value={inputText}
-              onChangeText={setInputText}
-              placeholder={
-                liveCallState === 'connected'
-                  ? 'Live 1-to-1 call active — speak or type...'
-                  : listening
-                    ? `Listening (${selectedChip.label})...`
-                    : `Talk or ask Mila in ${selectedChip.label}...`
-              }
-              placeholderTextColor={theme.color.muted}
-              onSubmitEditing={() => void sendMessage(inputText)}
-              returnKeyType="send"
-              style={[
-                styles.inputBox,
+                styles.liveCallBar,
                 {
                   backgroundColor: theme.color.surfaceRaised,
-                  borderColor: theme.color.border,
-                  color: theme.color.ink,
-                  fontFamily: theme.font.regular
-                },
-                WEB_INPUT_RESET
-              ]}
-            />
-
-            <SpringPressable
-              onPress={() => void sendMessage(inputText)}
-              disabled={sending || !inputText.trim()}
-              accessibilityRole="button"
-              accessibilityLabel="Send message to Mila"
-              style={[
-                styles.sendBtn,
-                {
-                  backgroundColor: theme.color.ctaBg,
-                  opacity: sending || !inputText.trim() ? 0.45 : 1
+                  borderColor:
+                    liveCallState === 'connected' ? theme.color.safeBorder : theme.color.borderDark
                 }
               ]}
             >
-              {sending ? (
-                <ActivityIndicator size="small" color={theme.color.ctaText} />
-              ) : (
-                <Send size={16} color={theme.color.ctaText} />
-              )}
-            </SpringPressable>
-          </View>
+              <View style={styles.liveMeters}>
+                {[0.35, 0.7, 1, 0.65, 0.4].map((weight, idx) => {
+                  const barHeight = Math.max(
+                    6,
+                    Math.round(6 + (speaking ? 14 : Math.max(0.12, micLevel) * 16) * weight)
+                  );
+                  return (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.meterBar,
+                        {
+                          height: barHeight,
+                          backgroundColor:
+                            liveCallState === 'connected' ? theme.color.safe : theme.color.champagne
+                        }
+                      ]}
+                    />
+                  );
+                })}
+              </View>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.liveCallText,
+                  { color: theme.color.ink, fontFamily: theme.font.semibold }
+                ]}
+              >
+                {liveCallState === 'connecting'
+                  ? 'Connecting to Mila…'
+                  : speaking
+                    ? 'Mila speaking…'
+                    : `Listening · ${selectedChip.label}`}
+              </Text>
+              <SpringPressable
+                onPress={() => setShowCallKeyboard((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel="Toggle keyboard while on call"
+                style={[
+                  styles.callSecondaryBtn,
+                  {
+                    backgroundColor: showCallKeyboard
+                      ? theme.color.surfaceElevated
+                      : theme.color.surface,
+                    borderColor: theme.color.border
+                  }
+                ]}
+              >
+                <MessageSquare size={14} color={theme.color.ink} />
+              </SpringPressable>
+              <SpringPressable
+                onPress={() => void toggleVoiceCapture()}
+                accessibilityRole="button"
+                accessibilityLabel="End live call with Mila"
+                style={[styles.endCallBtn, { backgroundColor: theme.color.sos }]}
+              >
+                <PhoneOff size={14} color="#FFFFFF" />
+                <Text style={[styles.endCallText, { fontFamily: theme.font.bold }]}>End</Text>
+              </SpringPressable>
+            </View>
+          ) : null}
+
+          {liveCallState === 'idle' || showCallKeyboard ? (
+            <View style={styles.inputRow}>
+              {liveCallState === 'idle' ? (
+                <SpringPressable
+                  onPress={() => void toggleVoiceCapture()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Call Mila for live voice help"
+                  style={[
+                    styles.micBtn,
+                    {
+                      backgroundColor: listening ? theme.color.sos : theme.color.ctaBg,
+                      borderColor: listening ? theme.color.sos : theme.color.ctaBg
+                    }
+                  ]}
+                >
+                  <PhoneCall size={17} color={listening ? '#FFFFFF' : theme.color.ctaText} />
+                </SpringPressable>
+              ) : null}
+
+              <TextInput
+                value={inputText}
+                onChangeText={setInputText}
+                placeholder={
+                  listening
+                    ? `Listening (${selectedChip.label})...`
+                    : `Ask Mila in ${selectedChip.label}...`
+                }
+                placeholderTextColor={theme.color.muted}
+                onSubmitEditing={() => void sendMessage(inputText)}
+                returnKeyType="send"
+                style={[
+                  styles.inputBox,
+                  {
+                    backgroundColor: theme.color.surfaceRaised,
+                    borderColor: theme.color.border,
+                    color: theme.color.ink,
+                    fontFamily: theme.font.regular
+                  },
+                  WEB_INPUT_RESET
+                ]}
+              />
+
+              <SpringPressable
+                onPress={() => void sendMessage(inputText)}
+                disabled={sending || !inputText.trim()}
+                accessibilityRole="button"
+                accessibilityLabel="Send message to Mila"
+                style={[
+                  styles.sendBtn,
+                  {
+                    backgroundColor: theme.color.ctaBg,
+                    opacity: sending || !inputText.trim() ? 0.45 : 1
+                  }
+                ]}
+              >
+                {sending ? (
+                  <ActivityIndicator size="small" color={theme.color.ctaText} />
+                ) : (
+                  <Send size={16} color={theme.color.ctaText} />
+                )}
+              </SpringPressable>
+            </View>
+          ) : null}
         </View>
       </AppleBottomSheet>
     </ConciergeSheetContext.Provider>
@@ -1203,44 +1309,42 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10
   },
-  titleBlock: {
+  buddyIdentity: {
     flex: 1,
     minWidth: 0,
-    gap: 4
-  },
-  titleLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap'
+    gap: 10
   },
-  sparkOrb: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+  avatarBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  title: {
-    fontSize: 18.5,
-    letterSpacing: -0.35
+  avatarLetter: {
+    fontSize: 15.5,
+    letterSpacing: -0.2
   },
-  providerPill: {
+  titleBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2
+  },
+  statusSubRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 3.5
+    gap: 6
   },
-  providerText: {
-    fontSize: 10.5
+  title: {
+    fontSize: 17.5,
+    letterSpacing: -0.3
   },
   subtitle: {
     fontSize: 12
@@ -1249,6 +1353,61 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6
+  },
+  toneChip: {
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  toneChipText: {
+    fontSize: 11.5
+  },
+  liveCallBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10
+  },
+  liveMeters: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    height: 22
+  },
+  meterBar: {
+    width: 3,
+    borderRadius: 2
+  },
+  liveCallText: {
+    flex: 1,
+    fontSize: 13
+  },
+  callSecondaryBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  endCallBtn: {
+    height: 34,
+    borderRadius: 17,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5
+  },
+  endCallText: {
+    color: '#FFFFFF',
+    fontSize: 12.5
   },
   iconCircle: {
     width: 34,

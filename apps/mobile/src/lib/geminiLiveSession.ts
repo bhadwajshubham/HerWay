@@ -99,6 +99,7 @@ export interface GeminiLiveCallbacks {
   pickupHint: string;
   onReady: () => void;
   onSpeakingChange: (speaking: boolean) => void;
+  onMicLevel?: (level: number) => void;
   onUserTranscript: (text: string) => void;
   onModelTranscript: (text: string) => void;
   onBookingDraft: (draft: ConciergeBookingDraft, intent: 'book_ride' | 'open_pool' | 'schedule_ride') => void;
@@ -112,7 +113,7 @@ export interface GeminiLiveController {
 }
 
 export async function startGeminiLiveSession(
-  config: { wsUrl: string; model: string },
+  config: { wsUrl: string; model: string; audioContext?: AudioContext },
   callbacks: GeminiLiveCallbacks
 ): Promise<GeminiLiveController> {
   if (
@@ -121,7 +122,7 @@ export async function startGeminiLiveSession(
     typeof navigator === 'undefined' ||
     !navigator.mediaDevices?.getUserMedia
   ) {
-    throw new Error('Real-time duplex mic streaming is supported in modern browsers.');
+    throw new Error('Real-time voice calling is supported in modern browsers.');
   }
 
   const WinAudioCtx =
@@ -129,6 +130,11 @@ export async function startGeminiLiveSession(
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!WinAudioCtx) {
     throw new Error('Web Audio API is unavailable in this browser.');
+  }
+
+  const audioCtx = config.audioContext ?? new WinAudioCtx();
+  if (audioCtx.state === 'suspended') {
+    await audioCtx.resume().catch(() => undefined);
   }
 
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -140,9 +146,8 @@ export async function startGeminiLiveSession(
     }
   });
 
-  const audioCtx = new WinAudioCtx();
   if (audioCtx.state === 'suspended') {
-    await audioCtx.resume();
+    await audioCtx.resume().catch(() => undefined);
   }
 
   const ws = new WebSocket(config.wsUrl);
@@ -152,6 +157,7 @@ export async function startGeminiLiveSession(
   const activeSources = new Set<AudioBufferSourceNode>();
   let sourceNode: MediaStreamAudioSourceNode | null = null;
   let processorNode: ScriptProcessorNode | null = null;
+  let muteGainNode: GainNode | null = null;
 
   const stopQueuedPlayback = () => {
     for (const node of activeSources) {
@@ -170,8 +176,10 @@ export async function startGeminiLiveSession(
     if (closed) return;
     closed = true;
     stopQueuedPlayback();
+    callbacks.onMicLevel?.(0);
     try {
       processorNode?.disconnect();
+      muteGainNode?.disconnect();
       sourceNode?.disconnect();
     } catch {
       // Ignore disconnect errors
@@ -189,6 +197,9 @@ export async function startGeminiLiveSession(
   };
 
   const schedulePcm24k = (b64: string) => {
+    if (audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => undefined);
+    }
     const floatSamples = decodePcm24kToFloat32(b64);
     if (floatSamples.length === 0) return;
     const buffer = audioCtx.createBuffer(1, floatSamples.length, 24_000);
@@ -210,13 +221,9 @@ export async function startGeminiLiveSession(
   };
 
   ws.onopen = () => {
-    ws.send(
-      JSON.stringify({
-        setup: {
-          model: `models/${config.model}`
-        }
-      })
-    );
+    // Ephemeral constrained tokens embed the full session setup in bidiGenerateContentSetup;
+    // sending an empty setup preserves systemInstruction, tools, voice, and transcriptions.
+    ws.send(JSON.stringify({ setup: {} }));
   };
 
   ws.onmessage = async (event) => {
@@ -254,21 +261,38 @@ export async function startGeminiLiveSession(
       if (msg.setupComplete && !setupComplete) {
         setupComplete = true;
         sourceNode = audioCtx.createMediaStreamSource(stream);
-        processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+        processorNode = audioCtx.createScriptProcessor(2048, 1, 1);
+        muteGainNode = audioCtx.createGain();
+        muteGainNode.gain.value = 0;
+
         processorNode.onaudioprocess = (audioEvent) => {
           if (closed || !setupComplete || ws.readyState !== WebSocket.OPEN) return;
           const channel = audioEvent.inputBuffer.getChannelData(0);
+          audioEvent.outputBuffer.getChannelData(0).fill(0);
+
+          let sumSq = 0;
+          for (let i = 0; i < channel.length; i++) {
+            const s = channel[i] ?? 0;
+            sumSq += s * s;
+          }
+          const rms = Math.sqrt(sumSq / Math.max(1, channel.length));
+          callbacks.onMicLevel?.(Math.min(1, rms * 6));
+
           const b64Pcm = downsampleTo16kPcmBase64(channel, audioCtx.sampleRate);
           ws.send(
             JSON.stringify({
               realtimeInput: {
-                mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: b64Pcm }]
+                audio: {
+                  mimeType: 'audio/pcm;rate=16000',
+                  data: b64Pcm
+                }
               }
             })
           );
         };
         sourceNode.connect(processorNode);
-        processorNode.connect(audioCtx.destination);
+        processorNode.connect(muteGainNode);
+        muteGainNode.connect(audioCtx.destination);
         callbacks.onReady();
         return;
       }
@@ -277,13 +301,13 @@ export async function startGeminiLiveSession(
         stopQueuedPlayback();
       }
 
-      const inTranscript = msg.serverContent?.inputTranscription?.text?.trim();
-      if (inTranscript) {
+      const inTranscript = msg.serverContent?.inputTranscription?.text;
+      if (inTranscript && inTranscript.trim().length > 0) {
         callbacks.onUserTranscript(inTranscript);
       }
 
-      const outTranscript = msg.serverContent?.outputTranscription?.text?.trim();
-      if (outTranscript) {
+      const outTranscript = msg.serverContent?.outputTranscription?.text;
+      if (outTranscript && outTranscript.trim().length > 0) {
         callbacks.onModelTranscript(outTranscript);
       }
 
@@ -355,12 +379,19 @@ export async function startGeminiLiveSession(
 
   ws.onerror = () => {
     if (!closed) {
-      callbacks.onError('Live voice connection interrupted. Switching back to chat turns.');
+      callbacks.onError('Could not connect voice call — switched to chat mode.');
       cleanup();
     }
   };
 
-  ws.onclose = () => {
+  ws.onclose = (event) => {
+    if (!closed && (!setupComplete || (event.code !== 1000 && event.code !== 1005))) {
+      callbacks.onError(
+        event.reason
+          ? `Call ended (${event.reason}). You can type or tap Call to retry.`
+          : 'Call disconnected. Tap Call to reconnect or type below.'
+      );
+    }
     cleanup();
   };
 

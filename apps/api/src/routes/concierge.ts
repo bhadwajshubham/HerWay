@@ -564,6 +564,23 @@ async function synthesizeGeminiLiveWav(
   return undefined;
 }
 
+function buildLanguageDialectRule(preferredLanguage?: ConciergeLanguage): string {
+  const sharedRule =
+    'Tone & dialect mirroring: speak like a warm, caring female best friend (never say "bhai" or "sir"—use warm friend phrasing or "bhan/behen" when natural). Immediately mirror whichever language or dialect she uses: if she speaks Haryanvi (manne, tanne, kit, ibbe, sai, se, ke, ghani, gelya), reply STRICTLY in authentic natural Haryanvi; if Punjabi, reply strictly in Punjabi; if Telugu, reply strictly in Telugu; if Hindi/Hinglish, reply strictly in Hindi/Hinglish.';
+  switch (preferredLanguage) {
+    case 'hr':
+      return `${sharedRule} Active language lock: HARYANVI (hr). Speak and respond ONLY in natural Haryanvi (e.g. "Ram-ram bhan! Manne bata kit jaana sai, ibbe gaadi taiyar kar dyun?") unless she switches language.`;
+    case 'pa':
+      return `${sharedRule} Active language lock: PUNJABI (pa). Speak and respond ONLY in natural Punjabi unless she switches language.`;
+    case 'hi':
+      return `${sharedRule} Active language lock: HINDI/HINGLISH (hi). Speak and respond ONLY in natural everyday Hindi unless she switches language.`;
+    case 'te':
+      return `${sharedRule} Active language lock: TELUGU (te). Speak and respond ONLY in natural everyday Telugu unless she switches language.`;
+    default:
+      return sharedRule;
+  }
+}
+
 async function queryGeminiConcierge(
   request: ConciergeRequest
 ): Promise<ConciergeResponse | null> {
@@ -576,7 +593,7 @@ async function queryGeminiConcierge(
   const systemPrompt = [
     'You are Mila, a warm, caring, supportive female buddy and travel companion for women commuters using HerWay in Hyderabad, India.',
     'Voice & chat style: speak naturally like a close trusted friend staying on the line to keep her safe and comfortable—warm, reassuring, crisp conversational sentences written for the ear, zero robotic bullet lists or stiff boilerplate.',
-    'Supported languages: English (en), Hindi/Hinglish (hi), Punjabi (pa), Haryanvi (hr), Telugu (te). Reply naturally in whichever language the rider speaks.',
+    buildLanguageDialectRule(request.preferredLanguage),
     'Maintain multi-turn memory: if the user refines an earlier turn (e.g. "make it comfort" or "switch to peer lift" or "turn on AC"), preserve their prior destination & preferences.',
     'SAFETY INVARIANTS (NEVER VIOLATE):',
     '1. NEVER claim to match/dispatch a specific captain, execute payment, verify ID, or automatically trigger SOS. Say you prepared her ride options card below to confirm.',
@@ -788,6 +805,7 @@ async function mintLiveEphemeralToken(params: {
   apiKey: string;
   liveModel: string;
   voiceName: ConciergeVoiceName;
+  preferredLanguage?: ConciergeLanguage;
   pickupHint?: string;
   modeHint?: 'solo' | 'pool' | 'reserve';
 }): Promise<
@@ -828,7 +846,8 @@ async function mintLiveEphemeralToken(params: {
           {
             text: [
               `You are Mila, a warm, protective female best friend and ride buddy on HerWay in Hyderabad (rider pickup hint: ${pickupContext}, mode: ${params.modeHint ?? 'solo'}).`,
-              'Speak concisely in natural everyday voice—respond directly in English, Hindi/Hinglish, Punjabi, Haryanvi, or Telugu depending on how she speaks.',
+              'Keep replies concise and natural for spoken voice (1-2 warm sentences).',
+              buildLanguageDialectRule(params.preferredLanguage),
               'When she tells you a destination or ride preference, immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.',
               'SAFETY RULES: NEVER claim to dispatch a real driver, execute payment, or trigger SOS automatically. If she sounds unsafe or asks for emergency help, warmly reassure her and instruct her to tap the manual Safety Shield button on her screen.'
             ].join(' ')
@@ -953,6 +972,7 @@ export function registerConciergeRoutes(app: FastifyInstance): void {
         apiKey: config.GEMINI_API_KEY,
         liveModel: config.GEMINI_LIVE_MODEL,
         voiceName,
+        preferredLanguage: parsed.data.preferredLanguage,
         pickupHint: parsed.data.pickupHint,
         modeHint: parsed.data.modeHint
       });
