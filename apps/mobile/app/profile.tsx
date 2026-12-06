@@ -27,8 +27,10 @@ import {
   Users,
   X
 } from 'lucide-react-native';
-import { ApiErrorResponseSchema, ProfileUpsertRequestSchema } from '@herway/shared';
+import { ApiErrorResponseSchema, ProfileUpsertRequestSchema, type UserRole } from '@herway/shared';
 import { getFreshFirebaseIdToken, updateAuthDisplayName } from '../src/auth/firebaseClient';
+import { setStoredUserRole, useUserRole } from '../src/auth/userRole';
+import { ensureCaptainProfile } from '../src/firebase/captains';
 import { useIdentity } from '../src/firebase/useIdentity';
 import { useAuth } from '../src/firebase/useAuth';
 import { getApiUrl } from '../src/config/apiUrl';
@@ -44,6 +46,7 @@ interface LoadedProfile {
   displayName?: string;
   phoneE164?: string;
   email?: string;
+  role?: UserRole;
 }
 
 type ProfileSection = 'account' | 'preferences';
@@ -62,6 +65,7 @@ export default function ProfileScreen() {
   const router = useRouter();
   const identity = useIdentity();
   const { user, signOutUser } = useAuth();
+  const activeRole = useUserRole(identity.uid);
   const { theme, resolvedMode, preference } = useTheme();
 
   const [profile, setProfile] = useState<LoadedProfile | null>(null);
@@ -105,10 +109,15 @@ export default function ProfileScreen() {
       }
       if (typeof body === 'object' && body !== null) {
         const rec = body as Record<string, unknown>;
+        const backendRole = rec.role === 'captain' || rec.role === 'rider' ? rec.role : undefined;
+        if (backendRole && identity.uid) {
+          setStoredUserRole(backendRole, identity.uid);
+        }
         setProfile({
           displayName: typeof rec.displayName === 'string' ? rec.displayName : undefined,
           phoneE164: typeof rec.phoneE164 === 'string' ? rec.phoneE164 : undefined,
-          email: typeof rec.email === 'string' ? rec.email : undefined
+          email: typeof rec.email === 'string' ? rec.email : undefined,
+          role: backendRole
         });
       }
     } catch {
@@ -379,7 +388,9 @@ export default function ProfileScreen() {
                       { color: theme.color.muted, fontFamily: theme.font.semibold }
                     ]}
                   >
-                    Verified Rider · HITEC City, Hyderabad
+                    {activeRole === 'captain'
+                      ? 'Verified Woman Captain · HITEC City, Hyderabad'
+                      : 'Verified Rider · HITEC City, Hyderabad'}
                   </Text>
                 </View>
               </View>
@@ -512,7 +523,18 @@ export default function ProfileScreen() {
             </View>
 
             <SpringPressable
-              onPress={() => router.push('/captain')}
+              onPress={() => {
+                setStoredUserRole('captain', identity.uid);
+                if (identity.uid) {
+                  void ensureCaptainProfile(identity.uid, {
+                    displayName: resolvedDisplayName,
+                    photoURL: user?.photoURL ?? null,
+                    vehicle: 'Maruti Swift Dzire',
+                    plate: 'TS 09 HW 2026'
+                  }).catch(() => undefined);
+                }
+                router.push('/captain');
+              }}
               style={[styles.captainCard, { backgroundColor: theme.color.ctaBg }]}
             >
               <View style={[styles.rowIconWell, { backgroundColor: 'rgba(11, 11, 13, 0.08)' }]}>

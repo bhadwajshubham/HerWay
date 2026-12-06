@@ -54,6 +54,13 @@ describe('concierge AI contracts', () => {
         preferredLanguage: 'en'
       })
     ).toBe('hr');
+
+    expect(
+      ConciergeRequestSchema.safeParse({
+        message: 'Open pickups dikhao',
+        persona: 'captain'
+      }).success
+    ).toBe(true);
   });
 });
 

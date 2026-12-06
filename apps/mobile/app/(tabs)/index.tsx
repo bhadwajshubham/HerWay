@@ -42,6 +42,7 @@ import { UserAvatar } from '../../src/components/UserAvatar';
 import { getActiveRideId } from '../../src/firebase/activeRide';
 import { subscribeRide, subscribeRiderPin, type RideWithPin } from '../../src/firebase/rides';
 import { useIdentity } from '../../src/firebase/useIdentity';
+import { useUserRole } from '../../src/auth/userRole';
 import { hapticLight, hapticSelection } from '../../src/lib/haptics';
 
 interface VerifiedGate {
@@ -139,6 +140,7 @@ export default function HomeScreen() {
   const { theme } = useTheme();
   const { openConcierge } = useConciergeSheet();
   const identity = useIdentity();
+  const activeRole = useUserRole(identity.uid);
 
   const [activeRideId, setActiveRideId] = useState('');
   const [activeRide, setActiveRide] = useState<RideWithPin | null>(null);
@@ -312,6 +314,33 @@ export default function HomeScreen() {
           </SpringPressable>
 
           <View style={styles.headerRight}>
+            <SpringPressable
+              haptic="selection"
+              onPress={() => router.push(activeRole === 'captain' ? '/captain' : '/profile')}
+              accessibilityRole="button"
+              accessibilityLabel={`Active role: ${activeRole === 'captain' ? 'Captain' : 'Rider'}`}
+              style={[
+                styles.roleHeaderPill,
+                {
+                  backgroundColor:
+                    activeRole === 'captain' ? theme.color.safeSoft : theme.color.surfaceRaised,
+                  borderColor:
+                    activeRole === 'captain' ? theme.color.safeBorder : theme.color.border
+                }
+              ]}
+            >
+              <Text
+                style={[
+                  styles.roleHeaderPillText,
+                  {
+                    color: activeRole === 'captain' ? theme.color.safe : theme.color.textSecondary,
+                    fontFamily: theme.font.bold
+                  }
+                ]}
+              >
+                {activeRole === 'captain' ? 'CAPTAIN' : 'RIDER'}
+              </Text>
+            </SpringPressable>
             <SpringPressable
               haptic="light"
               onPress={() => router.push('/profile')}
@@ -1098,6 +1127,18 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingTop: 4,
     flexShrink: 0
+  },
+  roleHeaderPill: {
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  roleHeaderPillText: {
+    fontSize: 10,
+    letterSpacing: 0.6
   },
   avatarRing: {
     borderRadius: 21,

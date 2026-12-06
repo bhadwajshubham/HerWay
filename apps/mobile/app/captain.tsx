@@ -26,6 +26,8 @@ import {
 } from 'lucide-react-native';
 import { SAFE_STEP_GUARDIAN_BONUS_INR, type RideRequest } from '@herway/shared';
 import { useTheme } from '../src/context/ThemeContext';
+import { useConciergeSheet } from '../src/context/ConciergeSheetContext';
+import { setStoredUserRole } from '../src/auth/userRole';
 import type { AppTheme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
@@ -61,8 +63,15 @@ const NEXT_ACTION: Partial<Record<RideRequest['status'], string>> = {
 export default function CaptainScreen() {
   const router = useRouter();
   const { theme } = useTheme();
+  const { openConcierge } = useConciergeSheet();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const identity = useIdentity();
+
+  useEffect(() => {
+    if (identity.uid) {
+      setStoredUserRole('captain', identity.uid);
+    }
+  }, [identity.uid]);
 
   const [rides, setRides] = useState<RideWithPin[]>([]);
   const [captainRides, setCaptainRides] = useState<RideWithPin[]>([]);
@@ -269,6 +278,32 @@ export default function CaptainScreen() {
         showsVerticalScrollIndicator={false}
       >
         <ScreenHeader badge="CAPTAIN CONSOLE" tone="safe" />
+
+        <View style={styles.roleSwitchRow}>
+          <SpringPressable
+            onPress={() =>
+              openConcierge({
+                persona: 'captain',
+                pickupLabel: 'Mindspace Gate 4, HITEC City'
+              })
+            }
+            accessibilityRole="button"
+            style={styles.captainBuddyBtn}
+          >
+            <Headphones size={14} color={theme.color.ctaText} />
+            <Text style={styles.captainBuddyText}>Ask Mila (Captain)</Text>
+          </SpringPressable>
+          <SpringPressable
+            onPress={() => {
+              setStoredUserRole('rider', identity.uid);
+              router.replace('/');
+            }}
+            accessibilityRole="button"
+            style={styles.switchRiderBtn}
+          >
+            <Text style={styles.switchRiderText}>Switch to Rider →</Text>
+          </SpringPressable>
+        </View>
 
         <FadeIn delay={30}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -564,6 +599,42 @@ function createStyles(theme: AppTheme) {
     fontFamily: theme.font.bold,
     letterSpacing: -0.5,
     marginTop: 16
+  },
+  roleSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 12
+  },
+  captainBuddyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    backgroundColor: theme.color.ctaBg
+  },
+  captainBuddyText: {
+    color: theme.color.ctaText,
+    fontSize: 12.5,
+    fontFamily: theme.font.bold
+  },
+  switchRiderBtn: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    backgroundColor: theme.color.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  switchRiderText: {
+    color: theme.color.ink,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
   },
   subtitle: {
     color: theme.color.muted,

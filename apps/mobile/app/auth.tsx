@@ -11,8 +11,8 @@ import {
   type TextStyle
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowRight, Lock, Mail, Moon, Phone, Sun } from 'lucide-react-native';
-import { EmailAuthSchema, PhoneE164Schema } from '@herway/shared';
+import { ArrowRight, CarFront, Check, Lock, Mail, Moon, Phone, ShieldCheck, Sun } from 'lucide-react-native';
+import { EmailAuthSchema, PhoneE164Schema, type UserRole } from '@herway/shared';
 import {
   completeWebGoogleRedirect,
   createEmailAccount,
@@ -26,12 +26,15 @@ import {
   type PhoneOtpSession
 } from '../src/auth/firebaseClient';
 import { saveFirebaseIdToken } from '../src/auth/session';
-import { SlidingSegmentedControl } from '../src/components/SlidingSegmentedControl';
+import { setStoredUserRole } from '../src/auth/userRole';
+import { getApiUrl } from '../src/config/apiUrl';
+import { getFirebaseAuth } from '../src/firebase/client';
+import { ensureCaptainProfile } from '../src/firebase/captains';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { useTheme } from '../src/context/ThemeContext';
 import type { AppTheme } from '../src/theme';
 
-type AuthChannel = 'phone' | 'email';
+type AuthChannel = 'email' | 'phone' | null;
 type EmailIntent = 'signin' | 'signup';
 type FocusField = 'phone' | 'otp' | 'name' | 'email' | 'password' | null;
 
@@ -53,7 +56,8 @@ export default function AuthScreen() {
   const { theme, resolvedMode, setPreference } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  const [channel, setChannel] = useState<AuthChannel>('phone');
+  const [selectedRole, setSelectedRole] = useState<UserRole>('rider');
+  const [channel, setChannel] = useState<AuthChannel>(null);
   const [emailIntent, setEmailIntent] = useState<EmailIntent>('signin');
   const [focusedField, setFocusedField] = useState<FocusField>(null);
 
@@ -69,8 +73,44 @@ export default function AuthScreen() {
   const [status, setStatus] = useState('');
   const [isErrorStatus, setIsErrorStatus] = useState(false);
 
-  const completeSession = async (idToken: string): Promise<void> => {
+  const completeSession = async (idToken: string, roleOverride?: UserRole): Promise<void> => {
+    const activeRole = roleOverride ?? selectedRole;
     await saveFirebaseIdToken(idToken);
+    const currentUser = (() => {
+      try {
+        return getFirebaseAuth().currentUser;
+      } catch {
+        return null;
+      }
+    })();
+    setStoredUserRole(activeRole, currentUser?.uid);
+
+    try {
+      const apiUrl = getApiUrl();
+      await fetch(`${apiUrl}/api/v1/auth/firebase/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': `auth-sync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+        },
+        body: JSON.stringify({ idToken, role: activeRole }),
+        signal: AbortSignal.timeout(4000)
+      });
+    } catch {
+      // Backend Firestore sync is non-blocking when WIF is unavailable; local & client auth proceed cleanly.
+    }
+
+    if (activeRole === 'captain' && currentUser?.uid) {
+      await ensureCaptainProfile(currentUser.uid, {
+        displayName: currentUser.displayName ?? (fullName.trim() || 'Verified Captain'),
+        photoURL: currentUser.photoURL ?? null,
+        vehicle: 'Maruti Swift Dzire',
+        plate: 'TS 09 HW 2026'
+      }).catch(() => undefined);
+      router.replace('/captain');
+      return;
+    }
+
     router.replace('/');
   };
 
@@ -92,9 +132,9 @@ export default function AuthScreen() {
     };
   }, []);
 
-  const switchChannel = (next: AuthChannel) => {
-    if (busy || next === channel) return;
-    setChannel(next);
+  const toggleChannel = (next: 'phone' | 'email') => {
+    if (busy) return;
+    setChannel((prev) => (prev === next ? null : next));
     setStatus('');
     setIsErrorStatus(false);
     setFocusedField(null);
@@ -246,48 +286,164 @@ export default function AuthScreen() {
 
             {/* Editorial Title */}
             <View style={styles.headerBlock}>
-              <Text style={styles.heroTitle}>Commute on your terms</Text>
+              <Text style={styles.eyebrowText}>WOMEN-ONLY MOBILITY · HYDERABAD</Text>
+              <Text style={styles.heroTitle}>Commute on your terms.</Text>
               <Text style={styles.heroSubtitle}>
-                Verified women-only rides and daily office pools in Hyderabad.
+                Select your role, then sign in securely with Google, SMS OTP, or email.
               </Text>
             </View>
 
-            {/* Tonal Surface Form */}
+            {/* Flagship 2-Card Role Selector */}
+            <View style={styles.roleGrid}>
+              <SpringPressable
+                onPress={() => !busy && setSelectedRole('rider')}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel="Select Rider role"
+                accessibilityState={{ selected: selectedRole === 'rider' }}
+                style={[styles.roleCard, selectedRole === 'rider' && styles.roleCardActive]}
+              >
+                <View style={styles.roleCardTop}>
+                  <View
+                    style={[
+                      styles.roleIconWrap,
+                      selectedRole === 'rider' && styles.roleIconWrapActive
+                    ]}
+                  >
+                    <ShieldCheck
+                      size={16}
+                      color={selectedRole === 'rider' ? theme.color.champagne : theme.color.textSecondary}
+                      strokeWidth={2}
+                    />
+                  </View>
+                  {selectedRole === 'rider' ? (
+                    <View style={styles.roleCheckBadge}>
+                      <Check size={11} color={theme.color.ctaText} strokeWidth={2.6} />
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={styles.roleCardTitle}>Rider</Text>
+                <Text style={styles.roleCardDesc}>Book rides, pools, Safe-Step & PIN</Text>
+              </SpringPressable>
+
+              <SpringPressable
+                onPress={() => !busy && setSelectedRole('captain')}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel="Select Woman Captain role"
+                accessibilityState={{ selected: selectedRole === 'captain' }}
+                style={[styles.roleCard, selectedRole === 'captain' && styles.roleCardActive]}
+              >
+                <View style={styles.roleCardTop}>
+                  <View
+                    style={[
+                      styles.roleIconWrap,
+                      selectedRole === 'captain' && styles.roleIconWrapActive
+                    ]}
+                  >
+                    <CarFront
+                      size={16}
+                      color={selectedRole === 'captain' ? theme.color.champagne : theme.color.textSecondary}
+                      strokeWidth={2}
+                    />
+                  </View>
+                  {selectedRole === 'captain' ? (
+                    <View style={styles.roleCheckBadge}>
+                      <Check size={11} color={theme.color.ctaText} strokeWidth={2.6} />
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={styles.roleCardTitle}>Captain</Text>
+                <Text style={styles.roleCardDesc}>Accept pickups, verify PIN & shift</Text>
+              </SpringPressable>
+            </View>
+
+            {/* Specular Auth Surface — Google Primary, Phone/Email Secondary */}
             <View style={styles.card}>
-              <SlidingSegmentedControl
-                value={channel}
-                onChange={switchChannel}
-                variant="elevated"
-                height={42}
-                style={styles.channelSlider}
-                options={[
-                  {
-                    id: 'phone',
-                    label: 'Mobile OTP',
-                    renderIcon: (active) => (
-                      <Phone
-                        size={13}
-                        color={active ? theme.color.ink : theme.color.textSecondary}
-                        strokeWidth={2}
-                      />
-                    )
-                  },
-                  {
-                    id: 'email',
-                    label: 'Email',
-                    renderIcon: (active) => (
-                      <Mail
-                        size={13}
-                        color={active ? theme.color.ink : theme.color.textSecondary}
-                        strokeWidth={2}
-                      />
-                    )
-                  }
-                ]}
-              />
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardEyebrow}>
+                  {selectedRole === 'captain' ? 'WOMAN CAPTAIN ACCESS' : 'VERIFIED RIDER ACCESS'}
+                </Text>
+                <View style={styles.cardStatusDot} />
+              </View>
+
+              <SpringPressable
+                onPress={() => void signInWithGoogle()}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={`Continue with Google as ${selectedRole === 'captain' ? 'Captain' : 'Rider'}`}
+                style={({ pressed }) => [styles.googlePrimaryCta, (pressed || busy) && styles.pressed]}
+              >
+                <View style={styles.googlePrimaryLeft}>
+                  <View style={styles.googlePrimaryBadge}>
+                    <Text style={styles.googlePrimaryBadgeText}>G</Text>
+                  </View>
+                  <Text style={styles.googlePrimaryCtaText}>Continue with Google</Text>
+                </View>
+                <View style={styles.googleRolePill}>
+                  <Text style={styles.googleRolePillText}>
+                    {selectedRole === 'captain' ? 'Captain' : 'Rider'}
+                  </Text>
+                  <ArrowRight size={14} color={theme.color.ctaText} strokeWidth={2.2} />
+                </View>
+              </SpringPressable>
+
+              {/* Quiet Divider */}
+              <View style={styles.dividerRow}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>OR USE MOBILE / EMAIL</Text>
+                <View style={styles.dividerLine} />
+              </View>
+
+              {/* Compact Secondary Channels */}
+              <View style={styles.secondaryRow}>
+                <SpringPressable
+                  onPress={() => toggleChannel('phone')}
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: channel === 'phone' }}
+                  style={[styles.secondaryPill, channel === 'phone' && styles.secondaryPillActive]}
+                >
+                  <Phone
+                    size={14}
+                    color={channel === 'phone' ? theme.color.ink : theme.color.textSecondary}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.secondaryPillText,
+                      channel === 'phone' && styles.secondaryPillTextActive
+                    ]}
+                  >
+                    Mobile OTP
+                  </Text>
+                </SpringPressable>
+
+                <SpringPressable
+                  onPress={() => toggleChannel('email')}
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: channel === 'email' }}
+                  style={[styles.secondaryPill, channel === 'email' && styles.secondaryPillActive]}
+                >
+                  <Mail
+                    size={14}
+                    color={channel === 'email' ? theme.color.ink : theme.color.textSecondary}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.secondaryPillText,
+                      channel === 'email' && styles.secondaryPillTextActive
+                    ]}
+                  >
+                    Email
+                  </Text>
+                </SpringPressable>
+              </View>
 
               {channel === 'phone' ? (
-                <>
+                <View style={styles.expandedForm}>
                   <View
                     style={[
                       styles.inputRow,
@@ -355,7 +511,7 @@ export default function AuthScreen() {
                           onFocus={() => setFocusedField('name')}
                           onBlur={() => setFocusedField((f) => (f === 'name' ? null : f))}
                           editable={!busy}
-                          placeholder="Full name (shown to captain)"
+                          placeholder="Full name (shown on trip)"
                           placeholderTextColor={theme.color.muted}
                           accessibilityLabel="Full name"
                           style={[styles.textField, WEB_INPUT_RESET]}
@@ -368,24 +524,26 @@ export default function AuthScreen() {
                     onPress={() => void (confirmation ? verifyOtp() : sendOtp())}
                     disabled={busy}
                     accessibilityRole="button"
-                    style={({ pressed }) => [styles.primaryCta, (pressed || busy) && styles.pressed]}
+                    style={({ pressed }) => [styles.secondaryCta, (pressed || busy) && styles.pressed]}
                   >
-                    <Text style={styles.primaryCtaText}>
+                    <Text style={styles.secondaryCtaText}>
                       {busy
                         ? 'Please wait...'
                         : confirmation
                           ? 'Verify & Continue'
-                          : 'Continue with Mobile'}
+                          : 'Send SMS Passcode'}
                     </Text>
-                    <ArrowRight size={16} color={theme.color.ctaText} strokeWidth={2.2} />
+                    <ArrowRight size={15} color={theme.color.ink} strokeWidth={2} />
                   </SpringPressable>
 
                   <Text style={styles.helperCaption}>
                     We send a one-time SMS passcode to verify your number.
                   </Text>
-                </>
-              ) : (
-                <>
+                </View>
+              ) : null}
+
+              {channel === 'email' ? (
+                <View style={styles.expandedForm}>
                   <View style={styles.emailHeaderRow}>
                     <Text style={styles.fieldLabel}>
                       {emailIntent === 'signup' ? 'CREATE ACCOUNT' : 'EMAIL SIGN-IN'}
@@ -473,43 +631,20 @@ export default function AuthScreen() {
                     onPress={() => void submitEmailAuth()}
                     disabled={busy}
                     accessibilityRole="button"
-                    style={({ pressed }) => [styles.primaryCta, (pressed || busy) && styles.pressed]}
+                    style={({ pressed }) => [styles.secondaryCta, (pressed || busy) && styles.pressed]}
                   >
-                    <Text style={styles.primaryCtaText}>
+                    <Text style={styles.secondaryCtaText}>
                       {busy
                         ? 'Please wait...'
                         : emailIntent === 'signup'
                           ? 'Create Account'
                           : 'Sign In'}
                     </Text>
-                    <ArrowRight size={16} color={theme.color.ctaText} strokeWidth={2.2} />
+                    <ArrowRight size={15} color={theme.color.ink} strokeWidth={2} />
                   </SpringPressable>
-                </>
-              )}
-            </View>
-
-            {/* Quiet Divider */}
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>OR</Text>
-              <View style={styles.dividerLine} />
-            </View>
-
-            {/* Google Provider Button */}
-            <SpringPressable
-              onPress={() => void signInWithGoogle()}
-              disabled={busy}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.providerBtn, (pressed || busy) && styles.pressed]}
-            >
-              <View style={styles.providerLeft}>
-                <View style={styles.googleBadge}>
-                  <Text style={styles.googleBadgeText}>G</Text>
                 </View>
-                <Text style={styles.providerBtnText}>Continue with Google</Text>
-              </View>
-              <ArrowRight size={15} color={theme.color.muted} />
-            </SpringPressable>
+              ) : null}
+            </View>
 
             {status ? (
               <View style={[styles.statusBox, isErrorStatus && styles.statusBoxError]}>
@@ -558,13 +693,202 @@ function createStyles(theme: AppTheme) {
       paddingBottom: 24
     },
     mainColumn: {
-      width: '100%'
+      width: '100%',
+      maxWidth: 394,
+      alignSelf: 'center'
     },
     topBar: {
+      width: '100%',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 26
+      marginBottom: 24,
+      paddingRight: 2
+    },
+    eyebrowText: {
+      color: theme.color.champagne,
+      fontSize: 10,
+      fontFamily: theme.font.bold,
+      letterSpacing: 1.4,
+      marginBottom: 4
+    },
+    roleGrid: {
+      flexDirection: 'row',
+      gap: 10,
+      marginBottom: 14
+    },
+    roleCard: {
+      flex: 1,
+      borderRadius: 18,
+      backgroundColor: theme.color.surfaceRaised,
+      borderWidth: 1,
+      borderColor: theme.color.border,
+      borderTopColor: theme.color.glassSpecular,
+      padding: 13,
+      gap: 5
+    },
+    roleCardActive: {
+      backgroundColor: theme.color.surfaceElevated,
+      borderColor: theme.color.champagne,
+      borderTopColor: theme.color.champagne
+    },
+    roleCardTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4
+    },
+    roleIconWrap: {
+      width: 30,
+      height: 30,
+      borderRadius: 10,
+      backgroundColor: theme.color.surface,
+      borderWidth: 1,
+      borderColor: theme.color.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center'
+    },
+    roleIconWrapActive: {
+      backgroundColor: theme.color.surfaceRaised,
+      borderColor: theme.color.champagne
+    },
+    roleCheckBadge: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: theme.color.champagne,
+      alignItems: 'center',
+      justifyContent: 'center'
+    },
+    roleCardTitle: {
+      color: theme.color.ink,
+      fontSize: 15,
+      fontFamily: theme.font.bold,
+      letterSpacing: -0.2
+    },
+    roleCardDesc: {
+      color: theme.color.textSecondary,
+      fontSize: 11,
+      lineHeight: 15,
+      fontFamily: theme.font.regular
+    },
+    cardHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 12
+    },
+    cardEyebrow: {
+      color: theme.color.champagne,
+      fontSize: 10,
+      fontFamily: theme.font.bold,
+      letterSpacing: 1.2
+    },
+    cardStatusDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: theme.color.safe
+    },
+    googlePrimaryCta: {
+      height: 54,
+      borderRadius: 16,
+      backgroundColor: theme.color.ctaBg,
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexDirection: 'row',
+      paddingHorizontal: 14
+    },
+    googlePrimaryLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10
+    },
+    googlePrimaryBadge: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: theme.color.surface,
+      borderWidth: 1,
+      borderColor: theme.color.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center'
+    },
+    googlePrimaryBadgeText: {
+      color: theme.color.ink,
+      fontSize: 13,
+      fontFamily: theme.font.bold
+    },
+    googlePrimaryCtaText: {
+      color: theme.color.ctaText,
+      fontSize: 14,
+      fontFamily: theme.font.bold,
+      letterSpacing: -0.1
+    },
+    googleRolePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: 'rgba(128, 128, 128, 0.14)'
+    },
+    googleRolePillText: {
+      color: theme.color.ctaText,
+      fontSize: 11,
+      fontFamily: theme.font.bold
+    },
+    secondaryRow: {
+      flexDirection: 'row',
+      gap: 10
+    },
+    secondaryPill: {
+      flex: 1,
+      height: 44,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: theme.color.border,
+      backgroundColor: theme.color.surfaceElevated,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7
+    },
+    secondaryPillActive: {
+      borderColor: theme.color.champagne,
+      backgroundColor: theme.color.surface
+    },
+    secondaryPillText: {
+      color: theme.color.textSecondary,
+      fontSize: 13,
+      fontFamily: theme.font.semibold
+    },
+    secondaryPillTextActive: {
+      color: theme.color.ink
+    },
+    expandedForm: {
+      marginTop: 14,
+      paddingTop: 14,
+      borderTopWidth: 1,
+      borderTopColor: theme.color.borderSubtle
+    },
+    secondaryCta: {
+      height: 48,
+      marginTop: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.color.borderDark,
+      backgroundColor: theme.color.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexDirection: 'row',
+      gap: 8
+    },
+    secondaryCtaText: {
+      color: theme.color.ink,
+      fontSize: 14,
+      fontFamily: theme.font.semibold
     },
     brandWordmarkRow: {
       flexDirection: 'row',
@@ -586,9 +910,9 @@ function createStyles(theme: AppTheme) {
       marginTop: 2
     },
     themeToggleBtn: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       backgroundColor: theme.color.surfaceRaised,
       borderWidth: 1,
       borderColor: theme.color.border,
@@ -596,28 +920,29 @@ function createStyles(theme: AppTheme) {
       justifyContent: 'center'
     },
     headerBlock: {
-      marginBottom: 22,
-      gap: 6
+      marginBottom: 18,
+      gap: 4
     },
     heroTitle: {
       color: theme.color.ink,
-      fontSize: 28,
-      lineHeight: 33,
+      fontSize: 27,
+      lineHeight: 32,
       fontFamily: theme.font.bold,
       letterSpacing: -0.7
     },
     heroSubtitle: {
       color: theme.color.textSecondary,
-      fontSize: 14,
-      lineHeight: 20,
+      fontSize: 13,
+      lineHeight: 19,
       fontFamily: theme.font.regular,
-      maxWidth: 320
+      maxWidth: 330
     },
     card: {
-      borderRadius: 22,
+      borderRadius: 24,
       backgroundColor: theme.color.surfaceRaised,
       borderWidth: 1,
       borderColor: theme.color.border,
+      borderTopColor: theme.color.glassSpecular,
       padding: 16
     },
     channelSlider: {

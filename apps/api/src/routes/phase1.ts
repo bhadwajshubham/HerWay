@@ -584,7 +584,7 @@ export function registerPhase1Routes(app: FastifyInstance): void {
     return reply.status(result.status).send(result.body);
   });
 
-  app.get('/api/v1/me', async (request, reply) => {
+  const readMeOrProfile = async (request: FastifyRequest, reply: import('fastify').FastifyReply) => {
     const identity = await authenticate(request);
     const snapshot = await firestore().collection('users').doc(identity.firebaseUid).get();
     if (!snapshot.exists) {
@@ -600,11 +600,18 @@ export function registerPhase1Routes(app: FastifyInstance): void {
     return {
       firebaseUid: identity.firebaseUid,
       displayName: user?.displayName ?? null,
+      email: user?.email ?? null,
+      phoneE164: user?.phone ?? null,
+      role: user?.role === 'captain' ? 'captain' : 'rider',
+      authProvider: typeof user?.authProvider === 'string' ? user.authProvider : null,
       preferredLanguage: user?.preferredLanguage ?? 'en',
       accessibilityPreferences: user?.accessibilityPreferences ?? [],
       photoUrl: user?.photoUrl ?? null
     };
-  });
+  };
+
+  app.get('/api/v1/me', readMeOrProfile);
+  app.get('/api/v1/profile', readMeOrProfile);
 
   app.post('/api/v1/auth/firebase/verify', async (request, reply) => {
     const key = await requireIdempotency(request);
@@ -648,12 +655,26 @@ export function registerPhase1Routes(app: FastifyInstance): void {
     const userReference = db.collection('users').doc(decoded.uid);
     const snapshot = await userReference.get();
     const existing = snapshot.exists ? snapshot.data() : undefined;
+    const provider =
+      typeof decoded.firebase?.sign_in_provider === 'string'
+        ? decoded.firebase.sign_in_provider
+        : typeof existing?.authProvider === 'string'
+          ? existing.authProvider
+          : null;
+    const role =
+      parsed.data.role ?? (existing?.role === 'captain' ? 'captain' : 'rider');
+    const decodedName =
+      'name' in decoded && typeof decoded.name === 'string'
+        ? decoded.name.trim().slice(0, 80)
+        : null;
     const user = {
       firebaseUid: decoded.uid,
       email: decoded.email ?? existing?.email ?? null,
       photoUrl: decoded.picture ?? existing?.photoUrl ?? null,
       phone: decoded.phone_number ?? existing?.phone ?? null,
-      displayName: existing?.displayName ?? null,
+      displayName: existing?.displayName ?? decodedName ?? null,
+      role,
+      authProvider: provider,
       preferredLanguage: existing?.preferredLanguage ?? 'en',
       accessibilityPreferences: existing?.accessibilityPreferences ?? [],
       deletionState: existing?.deletionState ?? 'active'
@@ -666,7 +687,9 @@ export function registerPhase1Routes(app: FastifyInstance): void {
     const body = {
       firebaseUid: decoded.uid,
       phoneVerified: decoded.phone_number !== undefined,
-      emailVerified: decoded.email_verified === true
+      emailVerified: decoded.email_verified === true,
+      role,
+      authProvider: provider
     };
     await completeIdempotentResponse(decoded.uid, request, key, 200, body);
     await recordAudit(
@@ -681,7 +704,7 @@ export function registerPhase1Routes(app: FastifyInstance): void {
     return body;
   });
 
-  app.patch('/api/v1/me', async (request, reply) => {
+  const upsertProfileHandler = async (request: FastifyRequest, reply: import('fastify').FastifyReply) => {
     const identity = await authenticate(request);
     const key = await requireIdempotency(request);
     const parsed = ProfileUpsertRequestSchema.safeParse(request.body);
@@ -701,7 +724,7 @@ export function registerPhase1Routes(app: FastifyInstance): void {
     const db = firestore();
     const userReference = db.collection('users').doc(identity.firebaseUid);
     const snapshot = await userReference.get();
-    if (!snapshot.exists) {
+    if (!snapshot.exists && request.url.startsWith('/api/v1/me')) {
       return reply.status(404).send({
         error: {
           code: 'USER_NOT_FOUND',
@@ -711,8 +734,19 @@ export function registerPhase1Routes(app: FastifyInstance): void {
       });
     }
 
-    await userReference.set({ ...parsed.data, updatedAt: new Date() }, { merge: true });
-    const body = { firebaseUid: identity.firebaseUid, ...parsed.data };
+    const existing = snapshot.exists ? snapshot.data() : undefined;
+    const role = parsed.data.role ?? (existing?.role === 'captain' ? 'captain' : 'rider');
+    await userReference.set(
+      {
+        firebaseUid: identity.firebaseUid,
+        ...parsed.data,
+        role,
+        updatedAt: new Date(),
+        ...(snapshot.exists ? {} : { createdAt: new Date(), deletionState: 'active' })
+      },
+      { merge: true }
+    );
+    const body = { firebaseUid: identity.firebaseUid, ...parsed.data, role };
     await completeIdempotentResponse(identity.firebaseUid, request, key, 200, body);
     await recordAudit(
       identity.firebaseUid,
@@ -724,7 +758,11 @@ export function registerPhase1Routes(app: FastifyInstance): void {
       'success'
     );
     return body;
-  });
+  };
+
+  app.patch('/api/v1/me', upsertProfileHandler);
+  app.post('/api/v1/profile', upsertProfileHandler);
+  app.patch('/api/v1/profile', upsertProfileHandler);
 
   app.post('/api/v1/consents', async (request, reply) => {
     const identity = await authenticate(request);

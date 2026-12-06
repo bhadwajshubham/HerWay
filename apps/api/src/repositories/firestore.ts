@@ -12,6 +12,8 @@ export interface StoredUser {
   photoUrl: string | null;
   phone: string | null;
   displayName: string | null;
+  role: 'rider' | 'captain';
+  authProvider: string | null;
   preferredLanguage: 'en' | 'hi' | 'te';
   accessibilityPreferences: string[];
   deletionState: 'active' | 'pending_deletion' | 'deleted';
@@ -34,6 +36,8 @@ export async function getOrCreateUser(
     photoUrl: profile.picture ?? null,
     phone: profile.phone_number ?? null,
     displayName: null,
+    role: 'rider',
+    authProvider: null,
     preferredLanguage: 'en',
     accessibilityPreferences: [],
     deletionState: 'active'

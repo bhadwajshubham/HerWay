@@ -17,15 +17,25 @@ let firebaseReadinessCacheExpiresAt = 0;
 let firebaseReadinessCheck: Promise<void> | undefined;
 
 function firebaseReadinessFailureClass(error: unknown): string {
-  if (typeof error !== 'object' || error === null || !('code' in error)) {
+  if (typeof error !== 'object' || error === null) {
     return 'firebase_admin_check_failed';
   }
-  const code = error.code;
-  if (typeof code !== 'string') return 'firebase_admin_check_failed';
+  const errObj = error as { code?: unknown; status?: unknown; message?: unknown };
+  const code = typeof errObj.code === 'string' ? errObj.code : '';
   if (code === 'PERMISSION_DENIED' || code === 'UNAUTHENTICATED') return code.toLowerCase();
   if (/^auth\/[a-z-]+$/.test(code)) return code;
   if (code === 'ERR_ABORTED') return 'external_credential_exchange_aborted';
-  return 'firebase_admin_check_failed';
+  const msg = typeof errObj.message === 'string' ? errObj.message.toLowerCase() : '';
+  if (msg.includes('invalid_target') || msg.includes('invalid_grant') || msg.includes('unauthorized_client')) {
+    return 'wif_sts_rejected';
+  }
+  if (msg.includes('permission') || msg.includes('denied') || msg.includes('iam')) {
+    return 'wif_iam_permission_denied';
+  }
+  if (msg.includes('not configured') || msg.includes('subject')) {
+    return 'wif_token_unavailable';
+  }
+  return code || 'firebase_admin_check_failed';
 }
 
 async function verifyProductionFirebaseReadiness(

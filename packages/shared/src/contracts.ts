@@ -100,15 +100,21 @@ export const ScheduledRideCancellationResponseSchema = z.object({
   bookingConfirmed: z.literal(false)
 });
 
+export const UserRoleSchema = z.enum(['rider', 'captain']);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
 export const FirebaseAuthVerifyRequestSchema = z.object({
-  idToken: z.string().min(20).max(4096)
+  idToken: z.string().min(20).max(4096),
+  role: UserRoleSchema.optional()
 }).strict();
 export type FirebaseAuthVerifyRequest = z.infer<typeof FirebaseAuthVerifyRequestSchema>;
 
 export const FirebaseAuthVerifyResponseSchema = z.object({
   firebaseUid: z.string().min(1),
   phoneVerified: z.boolean(),
-  emailVerified: z.boolean()
+  emailVerified: z.boolean(),
+  role: UserRoleSchema.default('rider'),
+  authProvider: z.string().nullable().optional()
 }).strict();
 export type FirebaseAuthVerifyResponse = z.infer<typeof FirebaseAuthVerifyResponseSchema>;
 
@@ -116,7 +122,8 @@ export const ProfileUpsertRequestSchema = z.object({
   displayName: z.string().trim().min(2).max(80),
   preferredLanguage: z.enum(['en', 'hi', 'te']),
   accessibilityPreferences: z.array(z.string().max(80)).max(20).default([]),
-  photoUrl: z.string().url().max(2048).nullable().optional()
+  photoUrl: z.string().url().max(2048).nullable().optional(),
+  role: UserRoleSchema.optional()
 }).strict();
 export type ProfileUpsertRequest = z.infer<typeof ProfileUpsertRequestSchema>;
 
@@ -237,6 +244,9 @@ export type ConciergeLanguage = z.infer<typeof ConciergeLanguageSchema>;
 export const ConciergeVoiceNameSchema = z.enum(['Zephyr', 'Aoede', 'Leda']);
 export type ConciergeVoiceName = z.infer<typeof ConciergeVoiceNameSchema>;
 
+export const ConciergePersonaSchema = z.enum(['rider', 'captain']);
+export type ConciergePersona = z.infer<typeof ConciergePersonaSchema>;
+
 export const ConciergeHistoryTurnSchema = z.object({
   role: z.enum(['user', 'model']),
   text: z.string().trim().min(1).max(600)
@@ -251,7 +261,8 @@ export const ConciergeRequestSchema = z
     pickupHint: z.string().trim().min(1).max(160).optional(),
     modeHint: z.enum(['solo', 'pool', 'reserve']).optional(),
     history: z.array(ConciergeHistoryTurnSchema).max(12).optional(),
-    wantAudio: z.boolean().optional()
+    wantAudio: z.boolean().optional(),
+    persona: ConciergePersonaSchema.optional()
   })
   .strict();
 export type ConciergeRequest = z.infer<typeof ConciergeRequestSchema>;
@@ -281,6 +292,7 @@ export const ConciergeResponseSchema = z.object({
   model: z.string().min(1).max(80),
   liveAudioModel: z.string().min(1).max(80).optional(),
   voiceName: ConciergeVoiceNameSchema.optional(),
+  persona: ConciergePersonaSchema.optional(),
   audioBase64Wav: z.string().max(1_800_000).optional(),
   detectedLanguage: ConciergeLanguageSchema,
   replyText: z.string().trim().min(1).max(600),
@@ -298,7 +310,8 @@ export const ConciergeLiveTokenRequestSchema = z
     voiceName: ConciergeVoiceNameSchema.optional(),
     pickupHint: z.string().trim().min(1).max(160).optional(),
     modeHint: z.enum(['solo', 'pool', 'reserve']).optional(),
-    history: z.array(ConciergeHistoryTurnSchema).max(12).optional()
+    history: z.array(ConciergeHistoryTurnSchema).max(12).optional(),
+    persona: ConciergePersonaSchema.optional()
   })
   .strict();
 export type ConciergeLiveTokenRequest = z.infer<typeof ConciergeLiveTokenRequestSchema>;

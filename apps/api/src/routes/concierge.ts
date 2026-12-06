@@ -252,6 +252,66 @@ function buildFallbackSuggestions(
   }
 }
 
+function buildCaptainSuggestions(language: ConciergeLanguage): string[] {
+  switch (language) {
+    case 'hr':
+      return ['Open pickups dikhao', 'Safe-Step 90s rule', 'Start PIN verify kaise karun'];
+    case 'hi':
+      return ['Open pickups dikhao', 'Safe-Step 90s rule', 'Start PIN verify steps'];
+    case 'pa':
+      return ['Open pickups vekho', 'Safe-Step 90s rule', 'Start PIN verify steps'];
+    case 'te':
+      return ['Open pickups chupinchandi', 'Safe-Step 90s rule', 'Start PIN verify steps'];
+    default:
+      return ['Open pickups near HITEC', 'Safe-Step 90s gate rule', 'How Start PIN works'];
+  }
+}
+
+function buildCaptainReplyText(language: ConciergeLanguage, messageLower: string): string {
+  const isPinQuestion = /\b(pin|otp|code|start trip)\b/.test(messageLower);
+  const isSafeStepQuestion = /\b(safe step|safe-step|headlight|gate|wait)\b/.test(messageLower);
+  if (isPinQuestion) {
+    switch (language) {
+      case 'hr':
+        return 'Captain bhan, pickup te pahunch ke pehle rider te 4-digit Start PIN poochho, tabhi Arrived to In-Transit dabao.';
+      case 'hi':
+        return 'Captain, pickup par pahunch kar rider se 4-digit Start PIN poochhein aur tabhi trip start karein.';
+      case 'pa':
+        return 'Captain ji, pickup te pahunch ke rider ton 4-digit Start PIN puchho, fer hi trip start karo.';
+      case 'te':
+        return 'Captain, pickup daggara rider ni 4-digit Start PIN adigi app lo verify cheyandi.';
+      default:
+        return 'Ask the rider for her 4-digit Start PIN once she boards, then verify it in Captain Console before moving.';
+    }
+  }
+  if (isSafeStepQuestion) {
+    switch (language) {
+      case 'hr':
+        return 'Safe-Step ON hove to gate pe 90 second headlights chalu rakh ke ruko jab tak rider andar safe na pahunch jaave.';
+      case 'hi':
+        return 'Safe-Step on hone par drop point par 90 seconds headlights on rakh kar wait karein jab tak rider safely andar na chali jaaye.';
+      case 'pa':
+        return 'Safe-Step chalu hove tan drop gate te 90 second headlights on rakh ke wait karo jad tak rider andar na jaawe.';
+      case 'te':
+        return 'Safe-Step ON unte drop daggara 90 seconds headlights ON unchi rider lopaliki velle varaku wait cheyandi.';
+      default:
+        return 'When Safe-Step 90s is enabled, keep your headlights on for 90 seconds at drop-off until the rider taps safe inside.';
+    }
+  }
+  switch (language) {
+    case 'hr':
+      return 'Ram-ram Captain bhan! Shift taiyar sai — Captain Console mein open Mindspace ar HITEC pickup requests dekh ke Accept dabao.';
+    case 'hi':
+      return 'Namaste Captain! Shift ke liye ready hain — open HITEC City pickups Captain Console mein dekh kar accept kar sakti hain.';
+    case 'pa':
+      return 'Sat Sri Akal Captain ji! Shift tayyar hai — open pickups Captain Console vich dekh ke accept karo.';
+    case 'te':
+      return 'Namaskaram Captain! Mee shift siddham ga undi — Captain Console lo open pickups chusi accept cheyandi.';
+    default:
+      return 'Hey Captain! Your shift is ready — check open women-only pickups in Captain Console and verify the 4-digit PIN at pickup.';
+  }
+}
+
 export function buildFallbackConciergeResponse(
   request: ConciergeRequest
 ): ConciergeResponse {
@@ -270,11 +330,13 @@ export function buildFallbackConciergeResponse(
   const text = request.message.toLowerCase();
   const fullLower = contextualText.toLowerCase();
   const pickupLabel = request.pickupHint ?? 'Mindspace Gate 4, HITEC City';
+  const persona = request.persona ?? 'rider';
 
   if (isSafetyDistress(request.message)) {
     return ConciergeResponseSchema.parse({
       provider: 'fallback',
       model: resolveActiveFlashModel(),
+      persona,
       detectedLanguage: language,
       replyText: formatLocalizedReply(language, 'safety_help', pickupLabel, true),
       speechLocale,
@@ -283,6 +345,20 @@ export function buildFallbackConciergeResponse(
       suggestions: buildFallbackSuggestions(language, 'safety_help'),
       safetyEscalationNotice:
         'Manual rider confirmation required: opening Safety Shield for Hold-to-SOS and emergency contacts.'
+    });
+  }
+
+  if (persona === 'captain') {
+    return ConciergeResponseSchema.parse({
+      provider: 'fallback',
+      model: resolveActiveFlashModel(),
+      persona: 'captain',
+      detectedLanguage: language,
+      replyText: buildCaptainReplyText(language, text),
+      speechLocale,
+      intent: 'info',
+      bookingDraft: null,
+      suggestions: buildCaptainSuggestions(language)
     });
   }
 
@@ -587,13 +663,18 @@ async function queryGeminiConcierge(
   const languageHintForGemini =
     request.preferredLanguage ?? (resolvedLanguage !== 'en' ? resolvedLanguage : undefined);
 
+  const persona = request.persona ?? 'rider';
   const systemPrompt = [
-    'You are Mila, a warm, caring, supportive female buddy and travel companion for women commuters using HerWay in Hyderabad, India.',
+    persona === 'captain'
+      ? 'You are Mila, a warm, supportive female co-pilot and Captain Buddy for verified woman drivers/captains on HerWay in Hyderabad, India.'
+      : 'You are Mila, a warm, caring, supportive female buddy and travel companion for women commuters using HerWay in Hyderabad, India.',
     'Voice & chat style: speak naturally like a close trusted friend staying on the line to keep her safe and comfortable—warm, reassuring, crisp conversational sentences written for the ear, zero robotic bullet lists or stiff boilerplate.',
     buildLanguageDialectRule(languageHintForGemini),
-    'Maintain multi-turn memory: use the full chat history, not only the last message—if she refines an earlier turn (e.g. "comfort", "AC on", "ok") after speaking in Haryanvi/Hindi/Punjabi/Telugu, preserve her prior destination AND stay in her ongoing language/dialect.',
-    'SAFETY INVARIANTS (NEVER VIOLATE):',
-    '1. NEVER claim to match/dispatch a specific captain, execute payment, verify ID, or automatically trigger SOS. Say you prepared her ride options card below to confirm.',
+    'Maintain multi-turn memory: use the full chat history, not only the last message—if she refines an earlier turn (e.g. "comfort", "AC on", "ok") after speaking in Haryanvi/Hindi/Punjabi/Telugu, preserve her prior context AND stay in her ongoing language/dialect.',
+    persona === 'captain'
+      ? 'CAPTAIN MODE RULES: Help her manage her driving shift—open women-only pickup requests in Captain Console, 4-digit Start PIN verification before starting a trip, Safe-Step 90s headlight wait at gates, and UPI/Cash settlement. Always set bookingDraft=null and intent="info" unless safety_help applies. NEVER expose rider PII or invent real earnings.'
+      : 'SAFETY INVARIANTS (NEVER VIOLATE):',
+    '1. NEVER claim to match/dispatch a specific captain, execute payment, verify ID, or automatically trigger SOS.',
     '2. If the user expresses fear, distress, or asks for emergency help, set intent="safety_help", bookingDraft=null, and safetyEscalationNotice explaining manual Safety Shield controls.',
     '3. Return ONLY valid JSON matching this schema:',
     '{',
@@ -768,6 +849,7 @@ async function queryGeminiConcierge(
       ...(sanitizedNotice ? { safetyEscalationNotice: sanitizedNotice } : {}),
       provider: 'gemini',
       model: winningModel,
+      persona,
       voiceName: resolvedVoice
     });
     if (!baseCandidate.success) return null;
@@ -806,6 +888,7 @@ async function mintLiveEphemeralToken(params: {
   pickupHint?: string;
   modeHint?: 'solo' | 'pool' | 'reserve';
   history?: readonly ConciergeHistoryTurn[];
+  persona?: 'rider' | 'captain';
 }): Promise<
   | {
       ok: true;
@@ -821,6 +904,7 @@ async function mintLiveEphemeralToken(params: {
   const expireTime = new Date(now + 20 * 60 * 1000).toISOString();
   const newSessionExpireTime = new Date(now + 90 * 1000).toISOString();
   const pickupContext = params.pickupHint ?? 'Mindspace Gate 4, HITEC City';
+  const persona = params.persona ?? 'rider';
   const liveCandidates = [
     ...new Set([params.liveModel, 'gemini-3.8-live'].filter(Boolean))
   ];
@@ -861,39 +945,49 @@ async function mintLiveEphemeralToken(params: {
         parts: [
           {
             text: [
-              `You are Mila, a warm, protective female best friend and ride buddy on HerWay in Hyderabad (rider pickup hint: ${pickupContext}, mode: ${params.modeHint ?? 'solo'}).`,
+              persona === 'captain'
+                ? `You are Mila, a warm, protective female co-pilot and Captain Buddy helping a verified HerWay woman Captain on shift in Hyderabad (zone: ${pickupContext}). Help her with open pickups, 4-digit Start PIN checks, Safe-Step 90s headlight wait, and UPI confirmation.`
+                : `You are Mila, a warm, protective female best friend and ride buddy on HerWay in Hyderabad (rider pickup hint: ${pickupContext}, mode: ${params.modeHint ?? 'solo'}).`,
               'Keep replies concise and natural for spoken voice (1-2 warm sentences).',
               buildLanguageDialectRule(effectiveLang),
               ...(historyContextLine ? [historyContextLine] : []),
-              'When she tells you a destination or wants to change a ride option/preference, immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.',
+              ...(persona === 'rider'
+                ? [
+                    'When she tells you a destination or wants to change a ride option/preference, immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.'
+                  ]
+                : []),
               'SAFETY RULES: NEVER claim to dispatch a real driver, execute payment, or trigger SOS automatically. If she sounds unsafe or asks for emergency help, warmly reassure her and instruct her to tap the manual Safety Shield button on her screen.'
             ].join(' ')
           }
         ]
       },
-      tools: [
-        {
-          functionDeclarations: [
-            {
-              name: 'prepareRideDraft',
-              description: 'Prepares a HerWay ride, carpool, or reserve draft card inside the app.',
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  pickupLabel: { type: 'STRING' },
-                  destinationLabel: { type: 'STRING' },
-                  rideOption: { type: 'STRING', enum: ['peer', 'calm', 'comfort', 'pool'] },
-                  intent: { type: 'STRING', enum: ['book_ride', 'open_pool', 'schedule_ride'] },
-                  safeStepWait: { type: 'BOOLEAN' },
-                  privacyDrop: { type: 'BOOLEAN' },
-                  vibePreset: { type: 'STRING', enum: ['quiet', 'cool', 'calm'] }
-                },
-                required: ['destinationLabel']
+      ...(persona === 'rider'
+        ? {
+            tools: [
+              {
+                functionDeclarations: [
+                  {
+                    name: 'prepareRideDraft',
+                    description: 'Prepares a HerWay ride, carpool, or reserve draft card inside the app.',
+                    parameters: {
+                      type: 'OBJECT',
+                      properties: {
+                        pickupLabel: { type: 'STRING' },
+                        destinationLabel: { type: 'STRING' },
+                        rideOption: { type: 'STRING', enum: ['peer', 'calm', 'comfort', 'pool'] },
+                        intent: { type: 'STRING', enum: ['book_ride', 'open_pool', 'schedule_ride'] },
+                        safeStepWait: { type: 'BOOLEAN' },
+                        privacyDrop: { type: 'BOOLEAN' },
+                        vibePreset: { type: 'STRING', enum: ['quiet', 'cool', 'calm'] }
+                      },
+                      required: ['destinationLabel']
+                    }
+                  }
+                ]
               }
-            }
-          ]
-        }
-      ]
+            ]
+          }
+        : {})
     };
 
     for (const apiVersion of ['v1alpha', 'v1beta'] as const) {
@@ -992,7 +1086,8 @@ export function registerConciergeRoutes(app: FastifyInstance): void {
         preferredLanguage: parsed.data.preferredLanguage,
         pickupHint: parsed.data.pickupHint,
         modeHint: parsed.data.modeHint,
-        history: parsed.data.history
+        history: parsed.data.history,
+        persona: parsed.data.persona
       });
       if (!minted.ok) {
         request.log.warn({ detail: minted.detail }, 'Gemini ephemeral token creation failed');

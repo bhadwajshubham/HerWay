@@ -140,12 +140,16 @@ export function firebaseAuthErrorDetail(error: unknown): string {
 
   switch (code) {
     case 'auth/unauthorized-domain':
-    case 'auth/billing-not-enabled':
+      console.error('[HerWay Auth Config]', code, host);
+      return `Google sign-in blocked for ${host}. Add ${host} to Firebase Authentication > Settings > Authorized domains.`;
     case 'auth/operation-not-allowed':
+      console.error('[HerWay Auth Config]', code, host);
+      return 'This sign-in method is not enabled in Firebase Authentication > Sign-in method.';
+    case 'auth/billing-not-enabled':
     case 'auth/captcha-check-failed':
     case 'auth/invalid-app-credential':
       console.error('[HerWay Auth Config]', code, host);
-      return 'Sign-in is temporarily unavailable. Please try again shortly.';
+      return `Firebase config error (${code}) on ${host}. Check Firebase Console settings.`;
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a minute and try again.';
     case 'auth/email-already-in-use':

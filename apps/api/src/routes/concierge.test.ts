@@ -150,4 +150,23 @@ describe('concierge AI routes', () => {
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json()).toMatchObject({ error: { code: 'INVALID_LIVE_TOKEN_REQUEST' } });
   });
+
+  it('supports Captain persona in concierge replies without generating rider bookings', async () => {
+    const app = buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/concierge/message',
+      payload: {
+        message: 'Safe-Step 90s rule bata de',
+        preferredLanguage: 'hr',
+        persona: 'captain'
+      }
+    });
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(json.persona).toBe('captain');
+    expect(json.detectedLanguage).toBe('hr');
+    expect(json.bookingDraft).toBeNull();
+    expect(json.replyText).toContain('Safe-Step');
+  });
 });

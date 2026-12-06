@@ -46,7 +46,13 @@ export function resolveConversationLanguage(params: {
   preferredLanguage?: ConciergeLanguage;
 }): ConciergeLanguage {
   const direct = detectStrongConciergeLanguage(params.message);
-  if (direct) return direct;
+  if (direct) {
+    // Shared Roman Hindi/Haryanvi verbs like "batao"/"karo" should preserve an explicit Haryanvi lock.
+    if (params.preferredLanguage === 'hr' && direct === 'hi' && !/[\u0900-\u097F]/.test(params.message)) {
+      return 'hr';
+    }
+    return direct;
+  }
 
   const history = params.history ?? [];
   for (let i = history.length - 1; i >= 0; i -= 1) {

@@ -39,6 +39,7 @@ import {
   type ConciergeBookingDraft,
   type ConciergeHistoryTurn,
   type ConciergeLanguage,
+  type ConciergePersona,
   type ConciergeResponse,
   type ConciergeVoiceName
 } from '@herway/shared';
@@ -57,6 +58,7 @@ import { hapticLight, hapticSelection, hapticSuccess } from '../lib/haptics';
 export interface ConciergeOpenOptions {
   pickupLabel?: string;
   modeHint?: 'solo' | 'pool' | 'reserve';
+  persona?: ConciergePersona;
 }
 
 interface ConciergeSheetContextValue {
@@ -98,6 +100,22 @@ const WELCOME_BY_LANGUAGE: Record<ConciergeLanguage, string> = {
   pa: 'Sat Sri Akal! Ajj kithe jaana ae? Call dabaa ke gall karo ya likho.',
   hr: 'Ram-ram bhan! Bata aaj kit jaana sai — Call dabake bol ya neeche likh de.',
   te: 'Hi! Ekkadiki vellali ee roju? Call nokki cheppandi leda kindha type cheyandi.'
+};
+
+const WELCOME_CAPTAIN_BY_LANGUAGE: Record<ConciergeLanguage, string> = {
+  en: 'Hey Captain! Ready for shift — ask me about open pickups, Safe-Step 90s, or 4-digit Start PINs.',
+  hi: 'Namaste Captain! Shift ke liye ready hain — open pickups, Safe-Step 90s ya Start PIN ke baare mein poochhein.',
+  pa: 'Sat Sri Akal Captain ji! Shift tayyar hai — open pickups, Safe-Step ya Start PIN baare puchho.',
+  hr: 'Ram-ram Captain bhan! Shift taiyar sai — open pickups, Safe-Step ya Start PIN baare poochh.',
+  te: 'Hi Captain! Shift siddham ga undi — open pickups, Safe-Step 90s leda Start PIN gurinchi adagandi.'
+};
+
+const CAPTAIN_SAMPLE_BY_LANGUAGE: Record<ConciergeLanguage, string> = {
+  en: 'Safe-Step 90s gate rule & Start PIN steps',
+  hi: 'Safe-Step 90s rule aur Start PIN batao',
+  pa: 'Safe-Step 90s rule te Start PIN dasso',
+  hr: 'Safe-Step 90s rule ar Start PIN bata',
+  te: 'Safe-Step 90s rule mariyu Start PIN cheppandi'
 };
 
 const LIVE_LANGUAGE_INSTRUCTION: Record<ConciergeLanguage, string> = {
@@ -276,12 +294,17 @@ function detectDeviceDefaultLanguage(): ConciergeLanguage {
   return 'en';
 }
 
-function buildWelcomeTurn(lang: ConciergeLanguage): ChatTurn {
+function buildWelcomeTurn(
+  lang: ConciergeLanguage,
+  persona: ConciergePersona = 'rider'
+): ChatTurn {
+  const text =
+    persona === 'captain' ? WELCOME_CAPTAIN_BY_LANGUAGE[lang] : WELCOME_BY_LANGUAGE[lang];
   return {
     id: 'welcome',
     role: 'mila',
-    text: WELCOME_BY_LANGUAGE[lang],
-    displayText: WELCOME_BY_LANGUAGE[lang]
+    text,
+    displayText: text
   };
 }
 
@@ -342,6 +365,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const [voiceName, setVoiceName] = useState<ConciergeVoiceName>('Zephyr');
   const [pickupHint, setPickupHint] = useState('Mindspace Gate 4, HITEC City');
   const [modeHint, setModeHint] = useState<'solo' | 'pool' | 'reserve'>('solo');
+  const [persona, setPersona] = useState<ConciergePersona>('rider');
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
@@ -436,12 +460,23 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   }, [geminiConfigured, open]);
 
   const openConcierge = useCallback((options?: ConciergeOpenOptions) => {
+    const nextPersona: ConciergePersona = options?.persona ?? 'rider';
     if (options?.pickupLabel) setPickupHint(options.pickupLabel);
     if (options?.modeHint) setModeHint(options.modeHint);
+    setPersona((prev) => {
+      if (prev !== nextPersona) {
+        setTurns((currentTurns) =>
+          currentTurns.length === 1 && currentTurns[0]?.id === 'welcome'
+            ? [buildWelcomeTurn(language, nextPersona)]
+            : currentTurns
+        );
+      }
+      return nextPersona;
+    });
     hapticLight();
     setOpen(true);
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 60);
-  }, []);
+  }, [language]);
 
   const closeConcierge = useCallback(() => {
     stopStreamReveal();
@@ -463,7 +498,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       setLanguagePinned(true);
       setTurns((prev) => {
         if (prev.length === 1 && prev[0]?.id === 'welcome') {
-          return [buildWelcomeTurn(nextLang)];
+          return [buildWelcomeTurn(nextLang, persona)];
         }
         return prev;
       });
@@ -473,7 +508,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
         );
       }
     },
-    [liveCallState]
+    [liveCallState, persona]
   );
 
   const resetConversation = useCallback(() => {
@@ -484,9 +519,9 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
     setLanguagePinned(false);
     const defaultLang = detectDeviceDefaultLanguage();
     setLanguage(defaultLang);
-    setTurns([buildWelcomeTurn(defaultLang)]);
+    setTurns([buildWelcomeTurn(defaultLang, persona)]);
     hapticLight();
-  }, [stopStreamReveal]);
+  }, [persona, stopStreamReveal]);
 
   const streamRevealTurn = useCallback(
     (turnId: string, fullText: string) => {
@@ -586,6 +621,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
             voiceName,
             pickupHint,
             modeHint,
+            persona,
             history: recentHistory,
             wantAudio: voiceSpeak
           })
@@ -636,6 +672,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       liveCallState,
       modeHint,
       pickupHint,
+      persona,
       sending,
       stopStreamReveal,
       streamRevealTurn,
@@ -715,6 +752,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
             voiceName,
             pickupHint,
             modeHint,
+            persona,
             ...(recentHistory.length > 0 ? { history: recentHistory } : {})
           })
         });
@@ -875,7 +913,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
       setListening(false);
       setStatusNote('Unable to start voice capture on this browser.');
     }
-  }, [language, languagePinned, listening, liveCallState, modeHint, pickupHint, sendMessage, turns, voiceName]);
+  }, [language, languagePinned, listening, liveCallState, modeHint, persona, pickupHint, sendMessage, turns, voiceName]);
 
   const handleConfirmDraft = useCallback(
     (response: ConciergeResponse, draft: ConciergeBookingDraft) => {
@@ -925,7 +963,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
   const activeSuggestions =
     latestTurn?.role === 'mila' && latestTurn.response?.suggestions?.length
       ? latestTurn.response.suggestions
-      : [selectedChip.sample];
+      : [persona === 'captain' ? CAPTAIN_SAMPLE_BY_LANGUAGE[language] : selectedChip.sample];
 
   const selectedVoice = VOICE_PERSONAS.find((v) => v.id === voiceName) ?? VOICE_PERSONAS[0]!;
   const cycleVoicePersona = useCallback(() => {
@@ -948,7 +986,9 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
             ? 'Replying…'
             : speaking
               ? 'Speaking…'
-              : `Ride Buddy · ${selectedChip.label}`;
+              : persona === 'captain'
+                ? `Captain Buddy · ${selectedChip.label}`
+                : `Ride Buddy · ${selectedChip.label}`;
 
   const contextValue = useMemo<ConciergeSheetContextValue>(
     () => ({ openConcierge, closeConcierge }),
