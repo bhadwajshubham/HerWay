@@ -105,7 +105,10 @@ export default function RideOptionsScreen() {
     note?: string;
   }>();
 
-  const initialNote = typeof params.note === 'string' ? params.note.trim().slice(0, 120) : '';
+  const rawInitialNote = typeof params.note === 'string' ? params.note.trim().slice(0, 120) : '';
+  const initialNote = /^privacy drop:\s*stop\s*~?80m\s*before entrance$/i.test(rawInitialNote)
+    ? ''
+    : rawInitialNote;
   const [selected, setSelected] = useState<OptionId>(() => parseInitialSelection(params.tier));
   const [safeStepWait, setSafeStepWait] = useState(() =>
     params.safeStep === '1'
@@ -120,7 +123,7 @@ export default function RideOptionsScreen() {
   const privacyDropEnabled = params.privacyDrop === '1';
   const notifyFamilyEnabled = params.notifyFamily === '1';
   const [note, setNote] = useState(initialNote);
-  const [showNoteInput, setShowNoteInput] = useState(Boolean(initialNote));
+  const [showNoteInput, setShowNoteInput] = useState(false);
   const [mapExpanded, setMapExpanded] = useState(false);
   const [route, setRoute] = useState<OsrmRouteResult | null>(null);
   const [loadingRoute, setLoadingRoute] = useState(true);
@@ -631,42 +634,6 @@ export default function RideOptionsScreen() {
               />
             ) : null}
 
-            <View style={styles.footerMetaRow}>
-              <SpringPressable
-                onPress={() => setShowNoteInput((prev) => !prev)}
-                accessibilityRole="button"
-                style={styles.noteToggle}
-              >
-                <MessageSquarePlus size={14} color={theme.color.textSecondary} />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.footerMetaText,
-                    { color: theme.color.textSecondary, fontFamily: theme.font.semibold }
-                  ]}
-                >
-                  {note.trim()
-                    ? 'Note added'
-                    : guardianBonus > 0
-                      ? `Includes ₹${guardianBonus} Safe-Step`
-                      : 'UPI / Cash • + Pickup note'}
-                </Text>
-              </SpringPressable>
-
-              <View style={styles.verifiedRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.footerMetaText,
-                    { color: theme.color.textSecondary, fontFamily: theme.font.semibold }
-                  ]}
-                >
-                  Women-Only Verified
-                </Text>
-                <View style={[styles.greenDot, { backgroundColor: theme.color.safe }]} />
-              </View>
-            </View>
-
             <View style={styles.guardianChipsRow}>
               <SpringPressable
                 haptic="selection"
@@ -730,6 +697,49 @@ export default function RideOptionsScreen() {
                     : vibePreset === 'cool'
                       ? 'AC High'
                       : 'Calm Cabin'}
+                </Text>
+              </SpringPressable>
+
+              <SpringPressable
+                haptic="selection"
+                onPress={() => setShowNoteInput((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showNoteInput }}
+                style={[
+                  styles.guardianChip,
+                  {
+                    backgroundColor:
+                      showNoteInput || note.trim().length > 0
+                        ? theme.color.surfaceElevated
+                        : theme.color.surfaceRaised,
+                    borderColor:
+                      showNoteInput || note.trim().length > 0
+                        ? theme.color.champagne
+                        : theme.color.border
+                  }
+                ]}
+              >
+                <MessageSquarePlus
+                  size={13}
+                  color={
+                    showNoteInput || note.trim().length > 0
+                      ? theme.color.champagne
+                      : theme.color.textSecondary
+                  }
+                />
+                <Text
+                  style={[
+                    styles.guardianChipText,
+                    {
+                      color:
+                        showNoteInput || note.trim().length > 0
+                          ? theme.color.ink
+                          : theme.color.textSecondary,
+                      fontFamily: theme.font.semibold
+                    }
+                  ]}
+                >
+                  {note.trim().length > 0 ? 'Note' : '+ Note'}
                 </Text>
               </SpringPressable>
             </View>
