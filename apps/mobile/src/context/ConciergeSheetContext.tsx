@@ -119,11 +119,11 @@ const CAPTAIN_SAMPLE_BY_LANGUAGE: Record<ConciergeLanguage, string> = {
 };
 
 const LIVE_LANGUAGE_INSTRUCTION: Record<ConciergeLanguage, string> = {
-  en: '[Language: English] Respond warmly in natural Indian English.',
-  hi: '[Language: Hindi] Speak ONLY in natural everyday Hindi/Hinglish like a close female friend.',
-  pa: '[Language: Punjabi] Speak ONLY in natural everyday Punjabi like a close female friend.',
+  en: '[Language: English] Speak like a steady, grounded friend in natural everyday Indian English — friendly and clear, never overly sweet or using pet names like sweety or dear.',
+  hi: '[Language: Hindi] Speak ONLY in natural everyday Hindi/Hinglish like a grounded friend.',
+  pa: '[Language: Punjabi] Speak ONLY in natural everyday Punjabi like a grounded friend.',
   hr: '[Language: Haryanvi] Speak ONLY in authentic natural Haryanvi (e.g. Ram-ram bhan, manne bata kit jaana sai, ibbe kar dyun). Never switch to standard Hindi unless asked.',
-  te: '[Language: Telugu] Speak ONLY in natural everyday Telugu like a close female friend.'
+  te: '[Language: Telugu] Speak ONLY in natural everyday Telugu like a grounded friend.'
 };
 
 function appendTranscriptChunk(existing: string, chunk: string): string {
