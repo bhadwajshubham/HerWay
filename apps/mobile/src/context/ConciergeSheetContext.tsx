@@ -736,7 +736,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                 if (recentHistory.length > 0) {
                   const resumeLang = callLang ?? language;
                   liveControllerRef.current?.sendTextTurn(
-                    `[Call started] Continue naturally from our prior conversation above in ${LIVE_LANGUAGE_INSTRUCTION[resumeLang]} in 1 brief spoken sentence without repeating questions I already answered.`
+                    `[Call started] ${LIVE_LANGUAGE_INSTRUCTION[resumeLang]} Speak 1 warm short sentence continuing from our chat above and ask what she wants next, without calling tools yet.`
                   );
                 } else if (callLang) {
                   liveControllerRef.current?.sendTextTurn(

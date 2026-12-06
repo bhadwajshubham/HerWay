@@ -838,7 +838,7 @@ async function mintLiveEphemeralToken(params: {
     (inferredHistoryLang && inferredHistoryLang !== 'en' ? inferredHistoryLang : undefined);
   const historyContextLine =
     historyList.length > 0
-      ? `Ongoing chat history before this call (continue directly from this context without repeating questions already answered): ${historyList
+      ? `Ongoing chat history before this call (already shown in the app—continue directly from this context without repeating questions, and only call prepareRideDraft when she asks for a new destination or option change): ${historyList
           .map((turn) => `${turn.role === 'user' ? 'Rider' : 'Mila'}: ${turn.text}`)
           .join(' | ')}`
       : '';
@@ -865,7 +865,7 @@ async function mintLiveEphemeralToken(params: {
               'Keep replies concise and natural for spoken voice (1-2 warm sentences).',
               buildLanguageDialectRule(effectiveLang),
               ...(historyContextLine ? [historyContextLine] : []),
-              'When she tells you a destination or ride preference (including from prior chat history), immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.',
+              'When she tells you a destination or wants to change a ride option/preference, immediately call prepareRideDraft with her destination, pickupLabel, and rideOption (calm, comfort, peer, or pool), then tell her warmly that her ride card is ready below.',
               'SAFETY RULES: NEVER claim to dispatch a real driver, execute payment, or trigger SOS automatically. If she sounds unsafe or asks for emergency help, warmly reassure her and instruct her to tap the manual Safety Shield button on her screen.'
             ].join(' ')
           }
