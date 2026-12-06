@@ -32,10 +32,17 @@ import type { AppTheme } from '../src/theme';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { StickyBottomNavigation } from '../src/components/StickyBottomNavigation';
 import { ScreenHeader } from '../src/components/ScreenHeader';
+import { OpenStreetMap } from '../src/components/OpenStreetMap';
 import { UserAvatar } from '../src/components/UserAvatar';
 import { VehicleShowcase } from '../src/components/VehicleShowcase';
 import { FadeIn, PopIn } from '../src/components/motion';
 import { hapticLight, hapticSuccess } from '../src/lib/haptics';
+import {
+  fetchOsrmRoute,
+  formatDistanceKm,
+  formatEtaMinutes,
+  type OsrmRouteResult
+} from '../src/domain/osrm';
 import {
   acceptRide,
   advanceRide,
@@ -80,6 +87,8 @@ export default function CaptainScreen() {
   const [plate, setPlate] = useState('TS 09 HW 2026');
   const [pinInput, setPinInput] = useState('');
   const [gpsLive, setGpsLive] = useState(false);
+  const [captainFix, setCaptainFix] = useState<{ lat: number; lng: number } | null>(null);
+  const [activeRoute, setActiveRoute] = useState<OsrmRouteResult | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -148,11 +157,13 @@ export default function CaptainScreen() {
       activeStatus === 'CANCELLED'
     ) {
       setGpsLive(false);
+      setCaptainFix(null);
       return;
     }
     const stop = watchDeviceLocation(
       (point) => {
         setGpsLive(true);
+        setCaptainFix(point);
         void publishLiveLocation(activeRideId, point).catch(() => undefined);
       },
       () => setGpsLive(false)
@@ -163,10 +174,40 @@ export default function CaptainScreen() {
     };
   }, [activeRideId, activeStatus]);
 
+  useEffect(() => {
+    if (!active) {
+      setActiveRoute(null);
+      return;
+    }
+    const pickupPt =
+      active.pickupPoint.lat !== 0 && active.pickupPoint.lng !== 0
+        ? active.pickupPoint
+        : { lat: 17.4435, lng: 78.3772 };
+    const dropoffPt =
+      active.dropoffPoint.lat !== 0 && active.dropoffPoint.lng !== 0
+        ? active.dropoffPoint
+        : { lat: 17.4401, lng: 78.3489 };
+    const controller = new AbortController();
+    void fetchOsrmRoute(pickupPt, dropoffPt, controller.signal)
+      .then((res) => setActiveRoute(res))
+      .catch(() => setActiveRoute(null));
+    return () => controller.abort();
+  }, [
+    active?.rideId,
+    active?.pickupPoint.lat,
+    active?.pickupPoint.lng,
+    active?.dropoffPoint.lat,
+    active?.dropoffPoint.lng
+  ]);
+
   const onAccept = useCallback(
     async (ride: RideWithPin) => {
       if (busy || !identity.ready) {
         setStatus('Sign in to accept rides as a verified captain.');
+        return;
+      }
+      if (active) {
+        setStatus('Complete or cancel your active ride before accepting another.');
         return;
       }
       if (vehicle.trim().length < 2 || plate.trim().length < 3) {
@@ -191,7 +232,7 @@ export default function CaptainScreen() {
         setBusy(false);
       }
     },
-    [busy, identity, plate, vehicle]
+    [active, busy, identity, plate, vehicle]
   );
 
   const onAdvance = useCallback(async () => {
@@ -403,12 +444,41 @@ export default function CaptainScreen() {
                 </View>
               ) : null}
 
+              <View style={styles.activeMapBox}>
+                <OpenStreetMap
+                  height={168}
+                  latitude={captainFix?.lat ?? (active.pickupPoint.lat || 17.4435)}
+                  longitude={captainFix?.lng ?? (active.pickupPoint.lng || 78.3772)}
+                  pickup={
+                    active.pickupPoint.lat !== 0
+                      ? active.pickupPoint
+                      : { lat: 17.4435, lng: 78.3772 }
+                  }
+                  dropoff={
+                    active.dropoffPoint.lat !== 0
+                      ? active.dropoffPoint
+                      : { lat: 17.4401, lng: 78.3489 }
+                  }
+                  captain={captainFix ?? undefined}
+                  routeCoordinates={activeRoute?.coordinates}
+                  label="Active captain pickup and route map"
+                />
+                {activeRoute ? (
+                  <View style={styles.activeEtaChip}>
+                    <Text style={styles.activeEtaText}>
+                      {formatDistanceKm(activeRoute.distanceKm)} · ~
+                      {formatEtaMinutes(activeRoute.durationMin)}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
               {active.status === 'ARRIVED' ? (
                 <View style={styles.pinWrap}>
                   <KeyRound size={17} color={theme.color.primary} />
                   <TextInput
                     value={pinInput}
-                    onChangeText={setPinInput}
+                    onChangeText={(text) => setPinInput(text.replace(/\D/g, '').slice(0, 4))}
                     keyboardType="number-pad"
                     maxLength={4}
                     placeholder="Enter rider 4-digit PIN"
@@ -559,12 +629,14 @@ export default function CaptainScreen() {
 
                   <SpringPressable
                     onPress={() => void onAccept(ride)}
-                    disabled={busy}
+                    disabled={busy || Boolean(active)}
                     accessibilityRole="button"
-                    style={[styles.primaryBtn, busy && styles.disabled]}
+                    style={[styles.primaryBtn, (busy || Boolean(active)) && styles.disabled]}
                   >
                     <ShieldCheck size={17} color={theme.color.textOnAccent} />
-                    <Text style={styles.primaryBtnText}>Accept ride</Text>
+                    <Text style={styles.primaryBtnText}>
+                      {active ? 'Finish current ride first' : 'Accept ride'}
+                    </Text>
                     <ArrowRight size={16} color={theme.color.textOnAccent} />
                   </SpringPressable>
                 </View>
@@ -709,6 +781,30 @@ function createStyles(theme: AppTheme) {
     fontFamily: theme.font.bold
   },
   gpsTextLive: { color: theme.color.safe },
+  activeMapBox: {
+    marginTop: 12,
+    borderRadius: theme.radius.lg,
+    overflow: 'hidden',
+    position: 'relative',
+    borderWidth: 1,
+    borderColor: theme.color.border
+  },
+  activeEtaChip: {
+    position: 'absolute',
+    right: 10,
+    top: 10,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    paddingHorizontal: 9,
+    paddingVertical: 4
+  },
+  activeEtaText: {
+    color: theme.color.ink,
+    fontSize: 11,
+    fontFamily: theme.font.bold
+  },
   activeRoute: {
     color: theme.color.white,
     fontSize: 14,

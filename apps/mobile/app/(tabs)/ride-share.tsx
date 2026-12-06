@@ -21,6 +21,7 @@ import {
   Wallet
 } from 'lucide-react-native';
 import { PoolCreateSchema, type Pool, type PoolChatMessage } from '@herway/shared';
+import { getFreshFirebaseIdToken } from '../../src/auth/firebaseClient';
 import { readFirebaseIdToken } from '../../src/auth/session';
 import { getApiUrl } from '../../src/config/apiUrl';
 import { useTheme } from '../../src/context/ThemeContext';
@@ -232,7 +233,7 @@ export default function RideShareScreen() {
     setLoadingCircles(true);
     setCirclesError('');
     try {
-      const token = await readFirebaseIdToken();
+      const token = (await getFreshFirebaseIdToken()) ?? (await readFirebaseIdToken());
       if (!token) {
         setCirclesError('Sign in to view your verified organization Circles.');
         return;
@@ -240,6 +241,14 @@ export default function RideShareScreen() {
       const response = await fetch(`${getApiUrl()}/api/v1/circles`, {
         headers: { authorization: `Bearer ${token}` }
       });
+      if (response.status === 503) {
+        setCircles([]);
+        setAvailableCircles([]);
+        setCirclesError(
+          'B2B Circle directory requires Firebase Admin WIF sync on the API server (currently unavailable in standalone web demo).'
+        );
+        return;
+      }
       if (!response.ok) throw new Error('Circle list could not be loaded.');
       const parsed = parseCircleList(await response.json());
       if (parsed === null) throw new Error('Invalid Circle response.');
@@ -251,7 +260,9 @@ export default function RideShareScreen() {
       const availBody: unknown = await availRes.json().catch(() => null);
       if (availRes.status === 403) {
         setAvailableCircles([]);
-        setDiscoverError('Verify your company email to discover an approved Circle.');
+        setDiscoverError(
+          'Verify your work or campus email (personal @gmail.com/@outlook.com emails cannot auto-match a company Circle).'
+        );
       } else if (!availRes.ok) {
         setDiscoverError('Approved Circles could not be loaded right now.');
       } else {
@@ -272,6 +283,10 @@ export default function RideShareScreen() {
   }, []);
 
   useEffect(() => {
+    setCirclesLoaded(false);
+  }, [identity.uid]);
+
+  useEffect(() => {
     if (activeTab === 'circles' && !circlesLoaded) {
       void loadCircles();
     }
@@ -283,7 +298,7 @@ export default function RideShareScreen() {
     const key = membershipKeys[circleId] ?? createIdempotencyKey();
     setMembershipKeys((prev) => ({ ...prev, [circleId]: key }));
     try {
-      const token = await readFirebaseIdToken();
+      const token = (await getFreshFirebaseIdToken()) ?? (await readFirebaseIdToken());
       if (!token) {
         setDiscoverError('Sign in to request Circle membership.');
         return;

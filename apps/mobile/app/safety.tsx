@@ -101,11 +101,40 @@ export default function SafetyScreen() {
   };
 
   const shareCheckIn = async (mode: 'trip' | 'circle') => {
+    const shareOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://herway-demo.vercel.app';
+    const message =
+      mode === 'trip'
+        ? `HerWay Live Safety Check-In: I am on a verified women-only commute and sharing my route status.\nTrack: ${shareOrigin}/trip-live`
+        : 'HerWay Trusted Circle Check-In: I am commuting safely and will confirm on arrival.';
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
+      try {
+        if (typeof navigator.share === 'function') {
+          await navigator.share({
+            title: mode === 'trip' ? 'HerWay live trip sharing' : 'HerWay trusted circle',
+            text: message
+          });
+          setSosStatusIsSafe(true);
+          setSosStatus('Safety check-in shared.');
+          return;
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(message);
+          setSosStatusIsSafe(true);
+          setSosStatus('Check-in link copied to clipboard.');
+          return;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
     try {
-      const message =
-        mode === 'trip'
-          ? 'HerWay Live Safety Check-In: I am on a verified women-only commute and sharing my route status.'
-          : 'HerWay Trusted Circle Check-In: I am commuting safely and will confirm on arrival.';
       await Share.share({
         title: mode === 'trip' ? 'HerWay live trip sharing' : 'HerWay trusted circle',
         message

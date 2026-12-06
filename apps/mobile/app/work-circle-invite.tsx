@@ -25,6 +25,27 @@ const WEB_INPUT_RESET: TextStyle | undefined =
     ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
     : undefined;
 
+const PUBLIC_CONSUMER_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'yahoo.com',
+  'icloud.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com'
+]);
+
+function normalizeOrgDomainInput(raw: string): string {
+  const cleaned = raw.trim().toLowerCase().replace(/^https?:\/\//, '');
+  const hostPart = cleaned.split('/')[0] ?? '';
+  const atIndex = hostPart.lastIndexOf('@');
+  const domainOnly = atIndex >= 0 ? hostPart.slice(atIndex + 1) : hostPart;
+  return domainOnly.replace(/^\.+|\.+$/g, '');
+}
+
 function idempotencyKey(): string {
   return `circle-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
@@ -40,11 +61,22 @@ export default function WorkCircleInviteScreen() {
   const [requestKey, setRequestKey] = useState(idempotencyKey());
 
   const submit = async () => {
-    const parsed = CircleCreateRequestSchema.safeParse({ name, organizationDomain: domain });
-    if (!parsed.success) {
-      setStatus('Enter an organization name and a valid email domain, such as example.org.');
+    const normalizedDomain = normalizeOrgDomainInput(domain);
+    if (PUBLIC_CONSUMER_DOMAINS.has(normalizedDomain) || normalizedDomain.startsWith('mail.')) {
+      setStatus(
+        'Enter your official company or campus domain (for example, company.com) rather than a personal email provider.'
+      );
       return;
     }
+    const parsed = CircleCreateRequestSchema.safeParse({
+      name: name.trim(),
+      organizationDomain: normalizedDomain
+    });
+    if (!parsed.success) {
+      setStatus('Enter an organization name and a valid email domain, such as company.com.');
+      return;
+    }
+    setDomain(normalizedDomain);
     setSubmitting(true);
     setStatus('');
     try {
@@ -63,10 +95,16 @@ export default function WorkCircleInviteScreen() {
         body: JSON.stringify(parsed.data)
       });
       if (!response.ok) {
+        const errBody = (await response.json().catch(() => null)) as
+          | { error?: { message?: string } }
+          | null;
         setStatus(
           response.status === 409
             ? 'This request is already being processed. Retry in a moment.'
-            : 'We could not submit the request. Check your connection and retry.'
+            : response.status === 503
+              ? 'Backend Circle directory is currently offline in this demo deployment.'
+              : errBody?.error?.message ||
+                'We could not submit the request. Check your connection and retry.'
         );
         return;
       }

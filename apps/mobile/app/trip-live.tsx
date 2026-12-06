@@ -157,6 +157,7 @@ export default function TripLiveScreen() {
   const [guardianConfirmed, setGuardianConfirmed] = useState(false);
   const [guardianEscalated, setGuardianEscalated] = useState(false);
   const [plateAuditResult, setPlateAuditResult] = useState<'matched' | 'mismatch' | null>(null);
+  const [shareNote, setShareNote] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -209,8 +210,16 @@ export default function TripLiveScreen() {
     return subscribeLiveLocation(resolvedRideId, setLiveFix, () => undefined);
   }, [resolvedRideId]);
 
-  const originPoint = liveFix?.point ?? ride?.pickupPoint;
-  const destPoint = ride?.dropoffPoint;
+  const safePickupPoint =
+    ride?.pickupPoint && (ride.pickupPoint.lat !== 0 || ride.pickupPoint.lng !== 0)
+      ? ride.pickupPoint
+      : { lat: 17.4435, lng: 78.3772 };
+  const safeDropoffPoint =
+    ride?.dropoffPoint && (ride.dropoffPoint.lat !== 0 || ride.dropoffPoint.lng !== 0)
+      ? ride.dropoffPoint
+      : { lat: 17.4401, lng: 78.3489 };
+  const originPoint = liveFix?.point ?? (ride ? safePickupPoint : undefined);
+  const destPoint = ride ? safeDropoffPoint : undefined;
 
   useEffect(() => {
     if (!originPoint || !destPoint) return;
@@ -376,16 +385,45 @@ export default function TripLiveScreen() {
 
   const handleShare = async () => {
     if (!ride) return;
+    const shareOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://herway-demo.vercel.app';
+    const tripUrl = `${shareOrigin}/trip-live?rideId=${encodeURIComponent(ride.rideId)}`;
     const captainInfo = ride.captain
       ? `\nCaptain: ${ride.captain.displayName} (${ride.captain.vehicle} · ${ride.captain.plate})`
       : '';
+    const message = `I'm on a women-only HerWay ride.\nFrom: ${ride.pickup}\nTo: ${ride.dropoff}${captainInfo}\nLive link: ${tripUrl}`;
+    setShareNote('');
+    setError('');
+
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
+      try {
+        if (typeof navigator.share === 'function') {
+          await navigator.share({ title: 'My HerWay live ride', text: message, url: tripUrl });
+          setShareNote('Live trip link shared.');
+          return;
+        }
+      } catch (webShareErr) {
+        if (webShareErr instanceof Error && webShareErr.name === 'AbortError') {
+          return;
+        }
+      }
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(message);
+          setShareNote('Live trip summary & tracking link copied to clipboard.');
+          return;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
     try {
-      await Share.share({
-        title: 'My HerWay live ride',
-        message: `I'm on a women-only HerWay ride.\nFrom: ${ride.pickup}\nTo: ${ride.dropoff}${captainInfo}`
-      });
+      await Share.share({ title: 'My HerWay live ride', message });
     } catch {
-      setError('Unable to open share sheet.');
+      setError('Unable to open share sheet on this browser.');
     }
   };
 
@@ -420,11 +458,11 @@ export default function TripLiveScreen() {
           <View style={styles.mapWrapper}>
             <OpenStreetMap
               height={guardianActive ? 260 : 230}
-              latitude={liveFix?.point.lat ?? ride?.pickupPoint.lat}
-              longitude={liveFix?.point.lng ?? ride?.pickupPoint.lng}
-              pickup={ride?.pickupPoint}
-              dropoff={ride?.dropoffPoint}
-              captain={liveFix?.point ?? (guardianActive && ride?.dropoffPoint ? { lat: ride.dropoffPoint.lat - 0.00024, lng: ride.dropoffPoint.lng - 0.00018 } : undefined)}
+              latitude={liveFix?.point.lat ?? (ride ? safePickupPoint.lat : undefined)}
+              longitude={liveFix?.point.lng ?? (ride ? safePickupPoint.lng : undefined)}
+              pickup={ride ? safePickupPoint : undefined}
+              dropoff={ride ? safeDropoffPoint : undefined}
+              captain={liveFix?.point ?? (guardianActive && ride ? { lat: safeDropoffPoint.lat - 0.00024, lng: safeDropoffPoint.lng - 0.00018 } : undefined)}
               routeCoordinates={route?.coordinates}
               headlightBeam={guardianActive}
               privacyDropRadius={Boolean(ride?.privacyDrop) && !guardianActive}
@@ -868,6 +906,13 @@ export default function TripLiveScreen() {
                   </Text>
                 </SpringPressable>
               </View>
+
+              {shareNote ? (
+                <View style={[styles.guardianConfirmedCard, { marginTop: 10 }]}>
+                  <CheckCircle2 size={16} color={theme.color.safe} />
+                  <Text style={styles.pinHint}>{shareNote}</Text>
+                </View>
+              ) : null}
 
               {(ride.safeStepWait || ride.vibePreset !== 'calm' || ride.privacyDrop || ride.status === 'IN_TRANSIT') ? (
                 <View style={styles.quickChipsRow}>

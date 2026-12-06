@@ -231,7 +231,7 @@ export async function createRide(
       fareQuote: input.fareQuote ?? undefined,
       status: 'SEARCHING',
       captain: null,
-      startPinHash,
+      startPinHash: hashRideStartPin(demoId, startPin),
       paymentStatus: 'UNPAID',
       startPin,
       createdAt: now,
@@ -317,6 +317,22 @@ export function subscribeOpenRides(
   onChange: (rides: RideWithPin[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
+  loadDemoRidesFromStorage();
+  let firestoreRides: RideWithPin[] = [];
+  const mergeAndEmit = () => {
+    const demoOpen = [...demoRideMap.values()].filter((r) => r.status === 'SEARCHING');
+    const seen = new Set<string>();
+    const merged = [...demoOpen, ...firestoreRides].filter((r) => {
+      if (seen.has(r.rideId)) return false;
+      seen.add(r.rideId);
+      return true;
+    });
+    merged.sort((a, b) => b.createdAt - a.createdAt);
+    onChange(merged);
+  };
+  mergeAndEmit();
+  demoListeners.add(mergeAndEmit);
+
   const db = getFirestoreDb();
   const q = query(
     collection(db, RIDES),
@@ -324,13 +340,23 @@ export function subscribeOpenRides(
     orderBy('createdAt', 'desc'),
     limit(25)
   );
-  return onSnapshot(
+  const unsub = onSnapshot(
     q,
     (snapshot) => {
-      onChange(snapshot.docs.map((entry) => mapRide(entry.id, entry.data())));
+      firestoreRides = snapshot.docs.map((entry) => mapRide(entry.id, entry.data()));
+      mergeAndEmit();
     },
-    (error) => onError?.(error)
+    (error) => {
+      mergeAndEmit();
+      if (!isPermissionDeniedError(error)) {
+        onError?.(error);
+      }
+    }
   );
+  return () => {
+    demoListeners.delete(mergeAndEmit);
+    unsub();
+  };
 }
 
 export function subscribeRide(
@@ -403,28 +429,65 @@ export function subscribeCaptainRides(
   onChange: (rides: RideWithPin[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
+  loadDemoRidesFromStorage();
+  let firestoreRides: RideWithPin[] = [];
+  const mergeAndEmit = () => {
+    const demoMine = [...demoRideMap.values()].filter((r) => r.captain?.uid === captainUid);
+    const seen = new Set<string>();
+    const merged = [...demoMine, ...firestoreRides].filter((r) => {
+      if (seen.has(r.rideId)) return false;
+      seen.add(r.rideId);
+      return true;
+    });
+    merged.sort((a, b) => b.updatedAt - a.updatedAt);
+    onChange(merged);
+  };
+  mergeAndEmit();
+  demoListeners.add(mergeAndEmit);
+
   const db = getFirestoreDb();
   const q = query(
     collection(db, RIDES),
     where('captain.uid', '==', captainUid),
     limit(20)
   );
-  return onSnapshot(
+  const unsub = onSnapshot(
     q,
     (snapshot) => {
-      const list = snapshot.docs
-        .map((entry) => mapRide(entry.id, entry.data()))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      onChange(list);
+      firestoreRides = snapshot.docs.map((entry) => mapRide(entry.id, entry.data()));
+      mergeAndEmit();
     },
-    (error) => onError?.(error)
+    (error) => {
+      mergeAndEmit();
+      if (!isPermissionDeniedError(error)) {
+        onError?.(error);
+      }
+    }
   );
+  return () => {
+    demoListeners.delete(mergeAndEmit);
+    unsub();
+  };
 }
 
 export async function acceptRide(
   rideId: string,
   captain: Captain
 ): Promise<void> {
+  if (isDemoRideId(rideId)) {
+    loadDemoRidesFromStorage();
+    const demo = demoRideMap.get(rideId);
+    if (!demo) throw new Error('Ride no longer exists');
+    if (demo.status !== 'SEARCHING') throw new Error('Ride was already accepted');
+    demoRideMap.set(rideId, {
+      ...demo,
+      status: 'DRIVER_ACCEPTED',
+      captain,
+      updatedAt: Date.now()
+    });
+    persistDemoRides();
+    return;
+  }
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, RIDES, rideId);
@@ -453,6 +516,41 @@ export async function advanceRide(
   const target = nextRideStatus(from);
   if (!target) throw new Error('Ride cannot advance from its current status');
   if (!canTransitionRideStatus(from, target)) throw new Error('Illegal ride transition');
+
+  if (isDemoRideId(rideId)) {
+    loadDemoRidesFromStorage();
+    const demo = demoRideMap.get(rideId);
+    if (!demo) throw new Error('Ride no longer exists');
+    if (demo.status !== from) throw new Error('Ride status changed; refresh');
+    if (demo.captain?.uid !== actorUid) {
+      throw new Error('Only the assigned captain can advance this ride');
+    }
+    if (from === 'ARRIVED' && target === 'IN_TRANSIT') {
+      const cleanPin = (enteredPin ?? '').replace(/\D/g, '');
+      if (cleanPin.length !== 4) {
+        throw new Error('Enter the 4-digit Start PIN from the rider.');
+      }
+      const verifiedPinHash = hashRideStartPin(rideId, cleanPin);
+      if (demo.startPinHash && verifiedPinHash !== demo.startPinHash) {
+        throw new Error('Invalid 4-digit Start PIN. Ask the rider for her code.');
+      }
+      if (!demo.startPinHash && demo.startPin && cleanPin !== demo.startPin) {
+        throw new Error('Invalid 4-digit Start PIN. Ask the rider for her code.');
+      }
+    }
+    demoRideMap.set(rideId, {
+      ...demo,
+      status: target,
+      paymentStatus: target === 'COMPLETED' ? 'UNPAID' : demo.paymentStatus,
+      updatedAt: Date.now()
+    });
+    persistDemoRides();
+    if (target === 'COMPLETED') {
+      await setActiveRideId(null);
+    }
+    return target;
+  }
+
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, RIDES, rideId);
@@ -544,6 +642,23 @@ export async function confirmRidePayment(
   rideId: string,
   captainUid: string
 ): Promise<void> {
+  if (isDemoRideId(rideId)) {
+    loadDemoRidesFromStorage();
+    const demo = demoRideMap.get(rideId);
+    if (!demo) throw new Error('Ride no longer exists');
+    if (demo.captain?.uid !== captainUid) {
+      throw new Error('Only the assigned captain can confirm payment.');
+    }
+    if (demo.status !== 'COMPLETED') throw new Error('Ride must be completed first.');
+    demoRideMap.set(rideId, {
+      ...demo,
+      paymentStatus: 'PAID',
+      paidAt: Date.now(),
+      updatedAt: Date.now()
+    });
+    persistDemoRides();
+    return;
+  }
   const db = getFirestoreDb();
   await runTransaction(db, async (transaction) => {
     const ref = doc(db, RIDES, rideId);
