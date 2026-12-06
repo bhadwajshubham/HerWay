@@ -53,6 +53,7 @@ import {
   startGeminiLiveSession,
   type GeminiLiveController
 } from '../lib/geminiLiveSession';
+import { appendTranscriptChunk, dedupeTranscriptText } from '../lib/conciergeText';
 import { hapticLight, hapticSelection, hapticSuccess } from '../lib/haptics';
 
 export interface ConciergeOpenOptions {
@@ -125,14 +126,6 @@ const LIVE_LANGUAGE_INSTRUCTION: Record<ConciergeLanguage, string> = {
   hr: '[Language: Haryanvi] Speak ONLY in authentic natural Haryanvi (e.g. Ram-ram bhan, manne bata kit jaana sai, ibbe kar dyun). Never switch to standard Hindi unless asked.',
   te: '[Language: Telugu] Speak ONLY in natural everyday Telugu like a grounded friend.'
 };
-
-function appendTranscriptChunk(existing: string, chunk: string): string {
-  if (!existing) return chunk.trimStart();
-  if (/^\s/.test(chunk) || /^[,.;!?।]/.test(chunk)) {
-    return `${existing}${chunk}`.replace(/\s{2,}/g, ' ');
-  }
-  return `${existing} ${chunk}`.replace(/\s{2,}/g, ' ');
-}
 
 const LANGUAGE_CHIPS: readonly {
   id: ConciergeLanguage;
@@ -381,6 +374,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const liveControllerRef = useRef<GeminiLiveController | null>(null);
+  const modelTurnSealedRef = useRef(true);
   const scrollRef = useRef<ScrollView | null>(null);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -635,22 +629,23 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
         setLanguage(parsed.detectedLanguage);
         setGeminiConfigured(parsed.provider === 'gemini');
 
+        const cleanReply = dedupeTranscriptText(parsed.replyText) || parsed.replyText;
         const turnId = `a-${Date.now().toString(36)}`;
         setTurns((prev) => [
           ...prev,
           {
             id: turnId,
             role: 'mila',
-            text: parsed.replyText,
-            displayText: parsed.replyText.split(/\s+/).slice(0, 2).join(' '),
+            text: cleanReply,
+            displayText: cleanReply.split(/\s+/).slice(0, 2).join(' '),
             audioBase64Wav: parsed.audioBase64Wav,
             response: parsed
           }
         ]);
-        streamRevealTurn(turnId, parsed.replyText);
+        streamRevealTurn(turnId, cleanReply);
 
         if (voiceSpeak) {
-          speakText(parsed.replyText, parsed.speechLocale, setSpeaking, parsed.audioBase64Wav);
+          speakText(cleanReply, parsed.speechLocale, setSpeaking, parsed.audioBase64Wav);
         }
         if (parsed.intent === 'safety_help') {
           hapticSuccess();
@@ -789,6 +784,7 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
               onSpeakingChange: setSpeaking,
               onMicLevel: setMicLevel,
               onUserTranscript: (text) => {
+                modelTurnSealedRef.current = true;
                 setTurns((prev) => {
                   const last = prev[prev.length - 1];
                   if (last && last.id.startsWith('live-u-') && last.role === 'user') {
@@ -797,7 +793,8 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
                       idx === prev.length - 1 ? { ...t, text: combined, displayText: combined } : t
                     );
                   }
-                  const initial = text.trim();
+                  const initial = dedupeTranscriptText(text);
+                  if (!initial) return prev;
                   return [
                     ...prev,
                     { id: `live-u-${Date.now().toString(36)}`, role: 'user', text: initial, displayText: initial }
@@ -808,19 +805,29 @@ export function ConciergeSheetProvider({ children }: { children: ReactNode }) {
               onModelTranscript: (text) => {
                 setTurns((prev) => {
                   const last = prev[prev.length - 1];
-                  if (last && last.id.startsWith('live-m-') && last.role === 'mila') {
+                  if (
+                    !modelTurnSealedRef.current &&
+                    last &&
+                    last.id.startsWith('live-m-') &&
+                    last.role === 'mila'
+                  ) {
                     const combined = appendTranscriptChunk(last.text, text);
                     return prev.map((t, idx) =>
                       idx === prev.length - 1 ? { ...t, text: combined, displayText: combined } : t
                     );
                   }
-                  const initial = text.trim();
+                  const initial = dedupeTranscriptText(text);
+                  if (!initial) return prev;
+                  modelTurnSealedRef.current = false;
                   return [
                     ...prev,
                     { id: `live-m-${Date.now().toString(36)}`, role: 'mila', text: initial, displayText: initial }
                   ];
                 });
                 setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
+              },
+              onModelTurnComplete: () => {
+                modelTurnSealedRef.current = true;
               },
               onBookingDraft: (draft, intent) => {
                 hapticSuccess();

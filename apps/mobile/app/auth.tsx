@@ -11,17 +11,15 @@ import {
   type TextStyle
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowRight, CarFront, Check, Lock, Mail, Moon, Phone, ShieldCheck, Sun } from 'lucide-react-native';
-import { EmailAuthSchema, PhoneE164Schema, type UserRole } from '@herway/shared';
+import { ArrowRight, CarFront, Check, Lock, Moon, Phone, ShieldCheck, Sun } from 'lucide-react-native';
+import { PhoneE164Schema, type UserRole } from '@herway/shared';
 import {
   completeWebGoogleRedirect,
-  createEmailAccount,
   createFirebaseGoogleProvider,
   createFirebaseOtpProvider,
   firebaseAuthErrorDetail,
   firebaseAuthFailureMessage,
   GoogleRedirectStartedError,
-  signInWithEmailAccount,
   updateAuthDisplayName,
   type PhoneOtpSession
 } from '../src/auth/firebaseClient';
@@ -30,13 +28,12 @@ import { setStoredUserRole } from '../src/auth/userRole';
 import { getApiUrl } from '../src/config/apiUrl';
 import { getFirebaseAuth } from '../src/firebase/client';
 import { ensureCaptainProfile } from '../src/firebase/captains';
+import { PwaInstallPill } from '../src/components/PwaInstallPill';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { useTheme } from '../src/context/ThemeContext';
 import type { AppTheme } from '../src/theme';
 
-type AuthChannel = 'email' | 'phone' | null;
-type EmailIntent = 'signin' | 'signup';
-type FocusField = 'phone' | 'otp' | 'name' | 'email' | 'password' | null;
+type FocusField = 'phone' | 'otp' | 'name' | null;
 
 const WEB_INPUT_RESET: TextStyle | undefined =
   Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle) : undefined;
@@ -57,8 +54,7 @@ export default function AuthScreen() {
   const styles = useMemo(() => createStyles(theme), [theme]);
 
   const [selectedRole, setSelectedRole] = useState<UserRole>('rider');
-  const [channel, setChannel] = useState<AuthChannel>(null);
-  const [emailIntent, setEmailIntent] = useState<EmailIntent>('signin');
+  const [phoneExpanded, setPhoneExpanded] = useState(false);
   const [focusedField, setFocusedField] = useState<FocusField>(null);
 
   const [phone, setPhone] = useState('');
@@ -66,8 +62,6 @@ export default function AuthScreen() {
   const [confirmation, setConfirmation] = useState<PhoneOtpSession | null>(null);
 
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
 
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -132,9 +126,9 @@ export default function AuthScreen() {
     };
   }, []);
 
-  const toggleChannel = (next: 'phone' | 'email') => {
+  const togglePhoneChannel = () => {
     if (busy) return;
-    setChannel((prev) => (prev === next ? null : next));
+    setPhoneExpanded((prev) => !prev);
     setStatus('');
     setIsErrorStatus(false);
     setFocusedField(null);
@@ -181,37 +175,6 @@ export default function AuthScreen() {
       if (fullName.trim().length >= 2) {
         await updateAuthDisplayName(fullName.trim()).catch(() => undefined);
       }
-      const idToken = await credential.user.getIdToken();
-      await completeSession(idToken);
-    } catch (error) {
-      setIsErrorStatus(true);
-      setStatus(firebaseAuthErrorDetail(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitEmailAuth = async () => {
-    if (busy) return;
-    const parsed = EmailAuthSchema.safeParse({ email, password });
-    if (!parsed.success) {
-      setIsErrorStatus(true);
-      setStatus(parsed.error.issues[0]?.message ?? 'Check your email and password.');
-      return;
-    }
-    if (emailIntent === 'signup' && fullName.trim().length < 2) {
-      setIsErrorStatus(true);
-      setStatus('Enter your full name to create an account.');
-      return;
-    }
-    setStatus('');
-    setIsErrorStatus(false);
-    setBusy(true);
-    try {
-      const credential =
-        emailIntent === 'signup'
-          ? await createEmailAccount(parsed.data.email, parsed.data.password, fullName.trim())
-          : await signInWithEmailAccount(parsed.data.email, parsed.data.password);
       const idToken = await credential.user.getIdToken();
       await completeSession(idToken);
     } catch (error) {
@@ -289,7 +252,7 @@ export default function AuthScreen() {
               <Text style={styles.eyebrowText}>WOMEN-ONLY MOBILITY · HYDERABAD</Text>
               <Text style={styles.heroTitle}>Commute on your terms.</Text>
               <Text style={styles.heroSubtitle}>
-                Select your role, then sign in securely with Google, SMS OTP, or email.
+                Select your role, then sign in securely with Google or Mobile OTP.
               </Text>
             </View>
 
@@ -391,58 +354,36 @@ export default function AuthScreen() {
               {/* Quiet Divider */}
               <View style={styles.dividerRow}>
                 <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>OR USE MOBILE / EMAIL</Text>
+                <Text style={styles.dividerText}>OR USE MOBILE OTP</Text>
                 <View style={styles.dividerLine} />
               </View>
 
-              {/* Compact Secondary Channels */}
+              {/* Secondary Phone Channel */}
               <View style={styles.secondaryRow}>
                 <SpringPressable
-                  onPress={() => toggleChannel('phone')}
+                  onPress={togglePhoneChannel}
                   haptic="selection"
                   accessibilityRole="button"
-                  accessibilityState={{ expanded: channel === 'phone' }}
-                  style={[styles.secondaryPill, channel === 'phone' && styles.secondaryPillActive]}
+                  accessibilityState={{ expanded: phoneExpanded }}
+                  style={[styles.secondaryPill, phoneExpanded && styles.secondaryPillActive]}
                 >
                   <Phone
                     size={14}
-                    color={channel === 'phone' ? theme.color.ink : theme.color.textSecondary}
+                    color={phoneExpanded ? theme.color.ink : theme.color.textSecondary}
                     strokeWidth={2}
                   />
                   <Text
                     style={[
                       styles.secondaryPillText,
-                      channel === 'phone' && styles.secondaryPillTextActive
+                      phoneExpanded && styles.secondaryPillTextActive
                     ]}
                   >
-                    Mobile OTP
-                  </Text>
-                </SpringPressable>
-
-                <SpringPressable
-                  onPress={() => toggleChannel('email')}
-                  haptic="selection"
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: channel === 'email' }}
-                  style={[styles.secondaryPill, channel === 'email' && styles.secondaryPillActive]}
-                >
-                  <Mail
-                    size={14}
-                    color={channel === 'email' ? theme.color.ink : theme.color.textSecondary}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    style={[
-                      styles.secondaryPillText,
-                      channel === 'email' && styles.secondaryPillTextActive
-                    ]}
-                  >
-                    Email
+                    Continue with Mobile OTP
                   </Text>
                 </SpringPressable>
               </View>
 
-              {channel === 'phone' ? (
+              {phoneExpanded ? (
                 <View style={styles.expandedForm}>
                   <View
                     style={[
@@ -541,109 +482,6 @@ export default function AuthScreen() {
                   </Text>
                 </View>
               ) : null}
-
-              {channel === 'email' ? (
-                <View style={styles.expandedForm}>
-                  <View style={styles.emailHeaderRow}>
-                    <Text style={styles.fieldLabel}>
-                      {emailIntent === 'signup' ? 'CREATE ACCOUNT' : 'EMAIL SIGN-IN'}
-                    </Text>
-                    <SpringPressable
-                      onPress={() => {
-                        setEmailIntent((prev) => (prev === 'signin' ? 'signup' : 'signin'));
-                        setStatus('');
-                        setIsErrorStatus(false);
-                      }}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.changeLink}>
-                        {emailIntent === 'signup' ? 'Already registered?' : 'New to HerWay?'}
-                      </Text>
-                    </SpringPressable>
-                  </View>
-
-                  {emailIntent === 'signup' ? (
-                    <View
-                      style={[
-                        styles.inputRow,
-                        styles.fieldSpacing,
-                        focusedField === 'name' && styles.inputRowFocused
-                      ]}
-                    >
-                      <TextInput
-                        value={fullName}
-                        onChangeText={setFullName}
-                        onFocus={() => setFocusedField('name')}
-                        onBlur={() => setFocusedField((f) => (f === 'name' ? null : f))}
-                        editable={!busy}
-                        placeholder="Full name"
-                        placeholderTextColor={theme.color.muted}
-                        accessibilityLabel="Full name"
-                        style={[styles.textField, WEB_INPUT_RESET]}
-                      />
-                    </View>
-                  ) : null}
-
-                  <View
-                    style={[
-                      styles.inputRow,
-                      styles.fieldSpacing,
-                      focusedField === 'email' && styles.inputRowFocused
-                    ]}
-                  >
-                    <TextInput
-                      value={email}
-                      onChangeText={setEmail}
-                      onFocus={() => setFocusedField('email')}
-                      onBlur={() => setFocusedField((f) => (f === 'email' ? null : f))}
-                      keyboardType="email-address"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      editable={!busy}
-                      placeholder="name@company.com"
-                      placeholderTextColor={theme.color.muted}
-                      accessibilityLabel="Email address"
-                      style={[styles.textField, WEB_INPUT_RESET]}
-                    />
-                  </View>
-
-                  <View
-                    style={[
-                      styles.inputRow,
-                      focusedField === 'password' && styles.inputRowFocused
-                    ]}
-                  >
-                    <TextInput
-                      value={password}
-                      onChangeText={setPassword}
-                      onFocus={() => setFocusedField('password')}
-                      onBlur={() => setFocusedField((f) => (f === 'password' ? null : f))}
-                      secureTextEntry
-                      editable={!busy}
-                      placeholder="Password (min. 6 characters)"
-                      placeholderTextColor={theme.color.muted}
-                      accessibilityLabel="Password"
-                      style={[styles.textField, WEB_INPUT_RESET]}
-                    />
-                  </View>
-
-                  <SpringPressable
-                    onPress={() => void submitEmailAuth()}
-                    disabled={busy}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [styles.secondaryCta, (pressed || busy) && styles.pressed]}
-                  >
-                    <Text style={styles.secondaryCtaText}>
-                      {busy
-                        ? 'Please wait...'
-                        : emailIntent === 'signup'
-                          ? 'Create Account'
-                          : 'Sign In'}
-                    </Text>
-                    <ArrowRight size={15} color={theme.color.ink} strokeWidth={2} />
-                  </SpringPressable>
-                </View>
-              ) : null}
             </View>
 
             {status ? (
@@ -660,12 +498,15 @@ export default function AuthScreen() {
             {Platform.OS === 'web' ? <View nativeID="herway-recaptcha" style={styles.recaptchaAnchor} /> : null}
           </View>
 
-          {/* Subtle Single-Line Privacy Footer */}
-          <View style={styles.footerRow}>
-            <Lock size={11} color={theme.color.muted} />
-            <Text style={styles.footerText}>
-              Verified access only · Phone numbers & trip logs remain private
-            </Text>
+          {/* Installable PWA Pill + Privacy Footer */}
+          <View style={styles.bottomStack}>
+            <PwaInstallPill />
+            <View style={styles.footerRow}>
+              <Lock size={11} color={theme.color.muted} />
+              <Text style={styles.footerText}>
+                Verified access only · Phone numbers & trip logs remain private
+              </Text>
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -1125,8 +966,12 @@ function createStyles(theme: AppTheme) {
       height: 0,
       overflow: 'hidden'
     },
+    bottomStack: {
+      marginTop: 20,
+      gap: 12,
+      alignItems: 'center'
+    },
     footerRow: {
-      marginTop: 22,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',

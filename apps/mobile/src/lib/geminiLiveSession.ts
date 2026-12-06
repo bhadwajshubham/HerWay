@@ -102,6 +102,7 @@ export interface GeminiLiveCallbacks {
   onMicLevel?: (level: number) => void;
   onUserTranscript: (text: string) => void;
   onModelTranscript: (text: string) => void;
+  onModelTurnComplete?: () => void;
   onBookingDraft: (draft: ConciergeBookingDraft, intent: 'book_ride' | 'open_pool' | 'schedule_ride') => void;
   onError: (message: string) => void;
   onClose: () => void;
@@ -240,6 +241,7 @@ export async function startGeminiLiveSession(
         setupComplete?: unknown;
         serverContent?: {
           interrupted?: boolean;
+          turnComplete?: boolean;
           inputTranscription?: { text?: string };
           outputTranscription?: { text?: string };
           modelTurn?: {
@@ -299,6 +301,7 @@ export async function startGeminiLiveSession(
 
       if (msg.serverContent?.interrupted) {
         stopQueuedPlayback();
+        callbacks.onModelTurnComplete?.();
       }
 
       const inTranscript = msg.serverContent?.inputTranscription?.text;
@@ -309,6 +312,10 @@ export async function startGeminiLiveSession(
       const outTranscript = msg.serverContent?.outputTranscription?.text;
       if (outTranscript && outTranscript.trim().length > 0) {
         callbacks.onModelTranscript(outTranscript);
+      }
+
+      if (msg.serverContent?.turnComplete) {
+        callbacks.onModelTurnComplete?.();
       }
 
       const parts = msg.serverContent?.modelTurn?.parts ?? [];

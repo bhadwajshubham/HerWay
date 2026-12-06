@@ -36,6 +36,7 @@ import { useAuth } from '../src/firebase/useAuth';
 import { getApiUrl } from '../src/config/apiUrl';
 import { useTheme, ThemeSwitchPill } from '../src/context/ThemeContext';
 import { SlidingSegmentedControl } from '../src/components/SlidingSegmentedControl';
+import { PwaInstallPill } from '../src/components/PwaInstallPill';
 import { SosShieldButton } from '../src/components/SosShieldButton';
 import { SpringPressable } from '../src/components/SpringPressable';
 import { UserAvatar } from '../src/components/UserAvatar';
@@ -733,6 +734,7 @@ export default function ProfileScreen() {
             </Text>
           </SpringPressable>
         </View>
+        <PwaInstallPill />
       </ScrollView>
     </SafeAreaView>
   );
