@@ -5,6 +5,14 @@ const ACTIVE_RIDE_KEY = 'herway_active_ride_id';
 const ACTIVE_PIN_PREFIX = 'herway_active_pin_';
 let memoryRideId: string | null = null;
 const memoryPins = new Map<string, string>();
+const activeRideListeners = new Set<(rideId: string | null) => void>();
+
+export function subscribeActiveRideId(listener: (rideId: string | null) => void): () => void {
+  activeRideListeners.add(listener);
+  return () => {
+    activeRideListeners.delete(listener);
+  };
+}
 
 export async function setActiveRidePin(rideId: string, pin: string): Promise<void> {
   memoryPins.set(rideId, pin);
@@ -34,6 +42,9 @@ export function getActiveRidePin(rideId: string): string {
 
 export async function setActiveRideId(rideId: string | null): Promise<void> {
   memoryRideId = rideId;
+  for (const listener of activeRideListeners) {
+    listener(rideId);
+  }
   try {
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && window.localStorage) {

@@ -32,7 +32,9 @@ import { useTheme } from './ThemeContext';
 import { AppleBottomSheet } from '../components/AppleBottomSheet';
 import { APPLE_SPRING_CONFIG, BreathingDot } from '../components/motion';
 import { SpringPressable } from '../components/SpringPressable';
-import { getActiveRideId } from '../firebase/activeRide';
+import { getActiveRideId, subscribeActiveRideId } from '../firebase/activeRide';
+import { createSOSCase } from '../firebase/sos';
+import { useIdentity } from '../firebase/useIdentity';
 import { subscribeRide, subscribeRiderPin, type RideWithPin } from '../firebase/rides';
 import { hapticMedium, hapticSelection, hapticSuccess } from '../lib/haptics';
 
@@ -66,6 +68,7 @@ function extractRidePin(ride: RideWithPin | null): string | undefined {
 
 export function SafetySheetProvider({ children }: { children: ReactNode }) {
   const { theme } = useTheme();
+  const identity = useIdentity();
   const reduced = useReducedMotion();
   const [visible, setVisible] = useState(false);
   const [overridePin, setOverridePin] = useState<string | undefined>(undefined);
@@ -92,15 +95,17 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
     const syncStoredId = () => {
       void getActiveRideId().then((storedId) => {
         if (active) {
-          setWatchedRideId((prev) => storedId || prev);
+          setWatchedRideId(storedId ?? '');
         }
       });
     };
     syncStoredId();
-    const interval = setInterval(syncStoredId, 2000);
+    const unsubId = subscribeActiveRideId((nextId) => {
+      if (active) setWatchedRideId(nextId ?? '');
+    });
     return () => {
       active = false;
-      clearInterval(interval);
+      unsubId();
     };
   }, []);
 
@@ -129,11 +134,12 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
   }, [watchedRideId]);
 
   const resolvedPin = useMemo(() => {
+    if (!activeRide && !overridePin) return null;
     if (/^[0-9]{4}$/.test(secretPin)) return secretPin;
     const livePin = extractRidePin(activeRide);
     if (livePin) return livePin;
     if (overridePin && /^[0-9]{4}$/.test(overridePin.trim())) return overridePin.trim();
-    return '4829';
+    return null;
   }, [activeRide, overridePin, secretPin]);
 
   const openSafetySheet = useCallback((options?: string | SafetySheetOpenOptions) => {
@@ -148,7 +154,7 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
       setOverridePin(undefined);
     }
     void getActiveRideId().then((storedId) => {
-      if (storedId) setWatchedRideId(storedId);
+      setWatchedRideId(options && typeof options !== 'string' && options.rideId ? options.rideId : storedId ?? '');
     });
     setSosTriggered(false);
     setShareNote('');
@@ -184,9 +190,16 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
     holdTimerRef.current = setTimeout(() => {
       setSosTriggered(true);
       hapticMedium();
+      if (identity.ready && identity.uid) {
+        void createSOSCase({
+          userId: identity.uid,
+          rideId: activeRide?.rideId,
+          note: 'Emergency SOS hold triggered from Safety Shield'
+        }).catch(() => undefined);
+      }
       void Linking.openURL('tel:112');
     }, HOLD_MS);
-  }, [clearHoldTimer, holdProgress]);
+  }, [activeRide?.rideId, clearHoldTimer, holdProgress, identity.ready, identity.uid]);
 
   const handleHoldEnd = useCallback(() => {
     clearHoldTimer();
@@ -200,8 +213,9 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
   const handleShareTrip = useCallback(async () => {
     const routeLine = activeRide
       ? `${activeRide.pickup} → ${activeRide.dropoff}`
-      : 'HITEC City → Gachibowli Corridor';
-    const message = `HerWay Live Check-In • ${routeLine} • Start PIN ${resolvedPin}`;
+      : 'Hyderabad Commute Corridor';
+    const pinPart = resolvedPin ? ` • Start PIN ${resolvedPin}` : '';
+    const message = `HerWay Live Check-In • ${routeLine}${pinPart}`;
     try {
       if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(message);
@@ -304,7 +318,7 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
             <KeyRound size={18} strokeWidth={1.8} color={theme.color.primary} />
             <View>
               <Text style={[styles.pinEyebrow, { color: theme.color.textSecondary }]}>
-                4-Digit Start PIN
+                {resolvedPin ? '4-Digit Start PIN' : 'Safety Shield'}
               </Text>
               <Text
                 style={[
@@ -312,7 +326,7 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
                   { color: theme.color.ink, fontFamily: theme.font.bold }
                 ]}
               >
-                {resolvedPin}
+                {resolvedPin ?? 'No active trip'}
               </Text>
             </View>
           </View>
@@ -342,7 +356,7 @@ export function SafetySheetProvider({ children }: { children: ReactNode }) {
                   { color: theme.color.safe, fontFamily: theme.font.bold }
                 ]}
               >
-                {activeRide ? activeRide.status.replace('_', ' ') : 'Verified'}
+                {activeRide ? activeRide.status.replace('_', ' ') : 'Standby'}
               </Text>
             </View>
           </View>

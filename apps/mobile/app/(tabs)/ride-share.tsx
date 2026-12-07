@@ -271,7 +271,11 @@ export default function RideShareScreen() {
           setDiscoverError('Could not read approved Circles.');
         } else {
           setAvailableCircles(parsedAvail);
-          setDiscoverError('');
+          setDiscoverError(
+            parsedAvail.length === 0
+              ? 'Verify a work or campus email to auto-match an approved corporate Circle (personal emails do not auto-match).'
+              : ''
+          );
         }
       }
     } catch {

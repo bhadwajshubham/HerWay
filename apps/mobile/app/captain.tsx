@@ -86,6 +86,7 @@ export default function CaptainScreen() {
   const [vehicle, setVehicle] = useState('Toyota Fortuner');
   const [plate, setPlate] = useState('TS 09 HW 2026');
   const [pinInput, setPinInput] = useState('');
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [gpsLive, setGpsLive] = useState(false);
   const [captainFix, setCaptainFix] = useState<{ lat: number; lng: number } | null>(null);
   const [activeRoute, setActiveRoute] = useState<OsrmRouteResult | null>(null);
@@ -279,11 +280,12 @@ export default function CaptainScreen() {
     };
 
     if (Platform.OS === 'web') {
-      const confirmed =
-        typeof window !== 'undefined'
-          ? window.confirm('Cancel this accepted ride? The customer will be notified.')
-          : true;
-      if (confirmed) runCancel();
+      if (!confirmingCancel) {
+        setConfirmingCancel(true);
+        return;
+      }
+      setConfirmingCancel(false);
+      runCancel();
       return;
     }
 
@@ -291,7 +293,7 @@ export default function CaptainScreen() {
       { text: 'Keep ride', style: 'cancel' },
       { text: 'Cancel ride', style: 'destructive', onPress: runCancel }
     ]);
-  }, [active, busy, identity.uid]);
+  }, [active, busy, confirmingCancel, identity.uid]);
 
   const onConfirmPayment = useCallback(
     async (ride: RideWithPin) => {
@@ -512,7 +514,9 @@ export default function CaptainScreen() {
                 </SpringPressable>
               </View>
 
-              {active.status === 'DRIVER_ACCEPTED' || active.status === 'ARRIVED' ? (
+              {active.status === 'DRIVER_ACCEPTED' ||
+              active.status === 'ARRIVED' ||
+              active.status === 'IN_TRANSIT' ? (
                 <SpringPressable
                   haptic="light"
                   onPress={onCancelActive}
@@ -520,7 +524,9 @@ export default function CaptainScreen() {
                   accessibilityRole="button"
                   style={styles.cancelActiveBtn}
                 >
-                  <Text style={styles.cancelActiveText}>Cancel ride</Text>
+                  <Text style={styles.cancelActiveText}>
+                    {confirmingCancel ? 'Tap again to confirm cancel' : 'Cancel ride'}
+                  </Text>
                 </SpringPressable>
               ) : null}
             </View>
@@ -550,13 +556,20 @@ export default function CaptainScreen() {
               </Text>
               <SpringPressable
                 haptic="light"
-                disabled={busy}
+                disabled={busy || unsettledRide.paymentStatus !== 'PENDING_CONFIRMATION'}
                 onPress={() => void onConfirmPayment(unsettledRide)}
                 accessibilityRole="button"
-                style={[styles.primaryBtn, busy && styles.disabled]}
+                style={[
+                  styles.primaryBtn,
+                  (busy || unsettledRide.paymentStatus !== 'PENDING_CONFIRMATION') && styles.disabled
+                ]}
               >
                 <CheckCircle2 size={16} color={theme.color.textOnAccent} />
-                <Text style={styles.primaryBtnText}>Confirm Payment Received</Text>
+                <Text style={styles.primaryBtnText}>
+                  {unsettledRide.paymentStatus === 'PENDING_CONFIRMATION'
+                    ? 'Confirm Payment Received'
+                    : 'Waiting for customer payment'}
+                </Text>
               </SpringPressable>
             </View>
           </PopIn>

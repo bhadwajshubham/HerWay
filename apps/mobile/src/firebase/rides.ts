@@ -531,6 +531,9 @@ export async function advanceRide(
         throw new Error('Enter the 4-digit Start PIN from the rider.');
       }
       const verifiedPinHash = hashRideStartPin(rideId, cleanPin);
+      if (!demo.startPinHash && !demo.startPin) {
+        throw new Error('Start PIN unavailable for this ride. Please rebook.');
+      }
       if (demo.startPinHash && verifiedPinHash !== demo.startPinHash) {
         throw new Error('Invalid 4-digit Start PIN. Ask the rider for her code.');
       }
@@ -569,6 +572,9 @@ export async function advanceRide(
       const verifiedPinHash = hashRideStartPin(rideId, cleanPin);
       const expectedHash = typeof data.startPinHash === 'string' ? data.startPinHash : '';
       const legacyPin = typeof data.startPin === 'string' ? data.startPin.trim() : '';
+      if (!expectedHash && !legacyPin) {
+        throw new Error('Start PIN unavailable for this ride. Ask the rider to rebook.');
+      }
       if (expectedHash && verifiedPinHash !== expectedHash) {
         throw new Error('Invalid 4-digit Start PIN. Ask the rider for her code.');
       }

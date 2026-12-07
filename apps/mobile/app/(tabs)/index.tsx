@@ -39,7 +39,7 @@ import { BreathingDot, FadeIn, Pulse } from '../../src/components/motion';
 import { SosShieldButton } from '../../src/components/SosShieldButton';
 import { SpringPressable } from '../../src/components/SpringPressable';
 import { UserAvatar } from '../../src/components/UserAvatar';
-import { getActiveRideId } from '../../src/firebase/activeRide';
+import { getActiveRideId, subscribeActiveRideId } from '../../src/firebase/activeRide';
 import { subscribeRide, subscribeRiderPin, type RideWithPin } from '../../src/firebase/rides';
 import { useIdentity } from '../../src/firebase/useIdentity';
 import { useUserRole } from '../../src/auth/userRole';
@@ -169,8 +169,12 @@ export default function HomeScreen() {
       void getActiveRideId().then((storedId) => {
         if (mounted) setActiveRideId(storedId ?? '');
       });
+      const unsubId = subscribeActiveRideId((nextId) => {
+        if (mounted) setActiveRideId(nextId ?? '');
+      });
       return () => {
         mounted = false;
+        unsubId();
       };
     }, [])
   );
@@ -211,9 +215,7 @@ export default function HomeScreen() {
       (activeRide.status === 'DRIVER_ACCEPTED' || activeRide.status === 'ARRIVED')
   );
 
-  const privacyNoteParam = privacyDropEnabled
-    ? 'Privacy Drop: stop ~80m before entrance'
-    : undefined;
+  const privacyNoteParam = undefined;
 
   const openDestinationSearch = (preferredTier?: 'calm' | 'peer' | 'comfort') => {
     router.push({

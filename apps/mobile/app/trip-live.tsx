@@ -156,6 +156,7 @@ export default function TripLiveScreen() {
   const [guardianConfirmed, setGuardianConfirmed] = useState(false);
   const [guardianEscalated, setGuardianEscalated] = useState(false);
   const [plateAuditResult, setPlateAuditResult] = useState<'matched' | 'mismatch' | null>(null);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [shareNote, setShareNote] = useState('');
   const [error, setError] = useState('');
 
@@ -364,11 +365,12 @@ export default function TripLiveScreen() {
   const handleCancel = () => {
     if (!ride || !identity.uid || cancelling) return;
     if (Platform.OS === 'web') {
-      const confirmed =
-        typeof window !== 'undefined'
-          ? window.confirm('Cancel this ride? Safety-related exits carry ₹0 cancellation fee.')
-          : true;
-      if (confirmed) void executeCancel(false);
+      if (!confirmingCancel) {
+        setConfirmingCancel(true);
+        return;
+      }
+      setConfirmingCancel(false);
+      void executeCancel(false);
       return;
     }
     Alert.alert('Cancel this ride?', 'Safety-related exits always carry ₹0 fee.', [
@@ -380,6 +382,14 @@ export default function TripLiveScreen() {
       },
       { text: 'Cancel ride', style: 'destructive', onPress: () => void executeCancel(false) }
     ]);
+  };
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace('/');
   };
 
   const handleShare = async () => {
@@ -436,7 +446,7 @@ export default function TripLiveScreen() {
         <View style={styles.topBar}>
           <SpringPressable
             haptic="light"
-            onPress={() => router.back()}
+            onPress={handleBack}
             accessibilityRole="button"
             accessibilityLabel="Go back"
             style={styles.iconButton}
@@ -445,7 +455,7 @@ export default function TripLiveScreen() {
           </SpringPressable>
 
           <View style={styles.topRightRow}>
-            {ride ? (
+            {ride && ride.status !== 'CANCELLED' ? (
               <SpringPressable
                 haptic="light"
                 onPress={() => {
@@ -473,7 +483,7 @@ export default function TripLiveScreen() {
                 style={[styles.topCancelPill, cancelling && styles.disabledBtn]}
               >
                 <Text style={styles.topCancelText}>
-                  {cancelling ? '...' : 'Cancel'}
+                  {cancelling ? '...' : confirmingCancel ? 'Confirm cancel?' : 'Cancel'}
                 </Text>
               </SpringPressable>
             ) : null}
@@ -865,9 +875,22 @@ export default function TripLiveScreen() {
                   <Users size={14} color={theme.color.muted} />
                   <Text style={styles.metaText} numberOfLines={2}>
                     {ride.seats} {ride.seats === 1 ? 'seat' : 'seats'} · {ride.riderName}
-                    {ride.note ? ` · ${ride.note}` : ''}
+                    {ride.note && !/^privacy drop:\s*stop\s*~?80m/i.test(ride.note.trim())
+                      ? ` · ${ride.note}`
+                      : ''}
                   </Text>
                 </View>
+
+                {ride.status === 'CANCELLED' ? (
+                  <SpringPressable
+                    haptic="light"
+                    onPress={() => router.replace('/destination')}
+                    accessibilityRole="button"
+                    style={[styles.primaryCta, styles.spacedFourteen]}
+                  >
+                    <Text style={styles.primaryCtaText}>Book another ride</Text>
+                  </SpringPressable>
+                ) : null}
               </View>
             </FadeIn>
 

@@ -206,13 +206,13 @@ export default function DestinationScreen() {
     if (requestingLocation) {
       locationRequestRef.current += 1;
       setRequestingLocation(false);
-      setLocationError('Location request cancelled. Your pickup remains HITEC City Gate 2.');
+      setLocationError(`Location request cancelled. Your pickup remains ${incomingPickupLabel}.`);
       return;
     }
     const geo = (globalThis as { navigator?: { geolocation?: GeolocationLike } }).navigator
       ?.geolocation;
     if (!geo) {
-      setLocationError('Location is unavailable. Your pickup remains HITEC City Gate 2.');
+      setLocationError(`Location is unavailable. Your pickup remains ${incomingPickupLabel}.`);
       return;
     }
     const requestId = ++locationRequestRef.current;
@@ -229,7 +229,7 @@ export default function DestinationScreen() {
           if (!point.success) {
             setUseCurrentLocation(false);
             setLocationError(
-              'Could not validate your location. Your pickup remains HITEC City Gate 2.'
+              `Could not validate your location. Your pickup remains ${incomingPickupLabel}.`
             );
             return;
           }
@@ -244,7 +244,7 @@ export default function DestinationScreen() {
           setRequestingLocation(false);
           setUseCurrentLocation(false);
           setLocationError(
-            'Location permission was not granted. Your pickup remains HITEC City Gate 2.'
+            `Location permission was not granted. Your pickup remains ${incomingPickupLabel}.`
           );
         },
         { enableHighAccuracy: false, timeout: 6000 }
@@ -252,7 +252,7 @@ export default function DestinationScreen() {
     } catch {
       setRequestingLocation(false);
       setUseCurrentLocation(false);
-      setLocationError('Could not access location. Your pickup remains HITEC City Gate 2.');
+      setLocationError(`Could not access location. Your pickup remains ${incomingPickupLabel}.`);
     }
   };
 

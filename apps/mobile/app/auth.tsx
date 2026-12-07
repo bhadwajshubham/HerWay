@@ -43,9 +43,40 @@ function normalizeIndianPhone(raw: string): string {
   if (!cleaned) return '';
   if (cleaned.startsWith('+')) return cleaned;
   const digits = cleaned.replace(/\D/g, '');
-  if (digits.length === 10) return `+91${digits}`;
-  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
-  return `+${digits}`;
+  if (/^[6-9]\d{9}$/.test(digits)) return `+91${digits}`;
+  if (digits.length === 11 && /^0[6-9]\d{9}$/.test(digits)) return `+91${digits.slice(1)}`;
+  if (digits.length === 12 && /^91[6-9]\d{9}$/.test(digits)) return `+${digits}`;
+  return digits;
+}
+
+const PENDING_GOOGLE_ROLE_KEY = 'herway:pending_google_role';
+
+function readPendingGoogleRole(): UserRole | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !window.sessionStorage) {
+    return null;
+  }
+  try {
+    const val = window.sessionStorage.getItem(PENDING_GOOGLE_ROLE_KEY);
+    if (val === 'captain' || val === 'rider') return val;
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function savePendingGoogleRole(role: UserRole | null): void {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !window.sessionStorage) {
+    return;
+  }
+  try {
+    if (role) {
+      window.sessionStorage.setItem(PENDING_GOOGLE_ROLE_KEY, role);
+    } else {
+      window.sessionStorage.removeItem(PENDING_GOOGLE_ROLE_KEY);
+    }
+  } catch {
+    // Ignore storage write errors
+  }
 }
 
 export default function AuthScreen() {
@@ -110,12 +141,18 @@ export default function AuthScreen() {
 
   useEffect(() => {
     let active = true;
+    const restoredRole = readPendingGoogleRole();
+    if (restoredRole) {
+      setSelectedRole(restoredRole);
+    }
     void completeWebGoogleRedirect().then(async (result) => {
       if (!active || !result) return;
       try {
         const idToken = await result.user.getIdToken();
-        await completeSession(idToken);
+        savePendingGoogleRole(null);
+        await completeSession(idToken, restoredRole ?? undefined);
       } catch (error) {
+        savePendingGoogleRole(null);
         if (!active) return;
         setIsErrorStatus(true);
         setStatus(firebaseAuthErrorDetail(error));
@@ -191,10 +228,12 @@ export default function AuthScreen() {
     setStatus('');
     setIsErrorStatus(false);
     setStoredUserRole(selectedRole);
+    savePendingGoogleRole(selectedRole);
     setBusy(true);
     try {
       const credential = await createFirebaseGoogleProvider().signIn();
       const idToken = await credential.user.getIdToken();
+      savePendingGoogleRole(null);
       await completeSession(idToken);
     } catch (error) {
       if (error instanceof GoogleRedirectStartedError) {
