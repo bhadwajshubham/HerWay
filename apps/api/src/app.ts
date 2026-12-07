@@ -12,6 +12,7 @@ import { registerPhase1Routes } from './routes/phase1.js';
 import { registerCommunityRoutes } from './routes/community.js';
 import { registerConciergeRoutes } from './routes/concierge.js';
 import { registerDemoRoutes } from './routes/demo.js';
+import { registerRazorpayDemoRoutes } from './routes/razorpayDemo.js';
 
 let firebaseReadinessCacheExpiresAt = 0;
 let firebaseReadinessCheck: Promise<void> | undefined;
@@ -138,6 +139,7 @@ export function buildApp() {
     registerPhase1Routes(scoped);
     registerCommunityRoutes(scoped);
     registerConciergeRoutes(scoped);
+    registerRazorpayDemoRoutes(scoped);
     if (config.APP_MODE === 'demo' || config.NODE_ENV === 'test') {
       registerDemoRoutes(scoped);
     }

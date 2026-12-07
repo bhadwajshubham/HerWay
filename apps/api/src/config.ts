@@ -30,6 +30,9 @@ const ConfigSchema = z
     CLOUDINARY_CLOUD_NAME: z.string().optional(),
     CLOUDINARY_API_KEY: z.string().optional(),
     CLOUDINARY_API_SECRET: z.string().optional(),
+    RAZORPAY_KEY_ID: z.string().min(1).optional(),
+    RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
+    RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
     LIVE_SERVICE_ENABLED: z.enum(['true', 'false']).default('false')
   })
   .superRefine((value, ctx) => {
@@ -99,6 +102,22 @@ const ConfigSchema = z
         code: 'custom',
         path: ['LIVE_SERVICE_ENABLED'],
         message: 'Live ride service is not implemented and cannot be enabled in this release'
+      });
+    }
+    const hasRzpId = Boolean(value.RAZORPAY_KEY_ID);
+    const hasRzpSecret = Boolean(value.RAZORPAY_KEY_SECRET);
+    if (hasRzpId !== hasRzpSecret) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['RAZORPAY_KEY_ID'],
+        message: 'RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must both be set together'
+      });
+    }
+    if (value.RAZORPAY_KEY_ID && !value.RAZORPAY_KEY_ID.startsWith('rzp_test_')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['RAZORPAY_KEY_ID'],
+        message: 'Only Razorpay Test Mode keys (rzp_test_...) are permitted in demo builds'
       });
     }
   });

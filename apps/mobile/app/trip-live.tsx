@@ -49,6 +49,7 @@ import { VehicleShowcase } from '../src/components/VehicleShowcase';
 import { FadeIn, PopIn, Pulse } from '../src/components/motion';
 import { OpenStreetMap } from '../src/components/OpenStreetMap';
 import { hapticLight, hapticSelection, hapticSuccess, hapticWarning } from '../src/lib/haptics';
+import { runRazorpayTestCheckout } from '../src/lib/razorpayDemo';
 import {
   advanceDemoRide,
   cancelRide,
@@ -359,6 +360,37 @@ export default function TripLiveScreen() {
       return false;
     } finally {
       setSubmittingPayment(false);
+    }
+  };
+
+  const handleLaunchRazorpay = async () => {
+    if (!ride || !identity.uid || razorpayProcessing || submittingPayment) return;
+    const totalInr = receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 180;
+    setRazorpayProcessing(true);
+    setError('');
+    try {
+      const outcome = await runRazorpayTestCheckout({
+        rideId: ride.rideId,
+        amountInr: totalInr,
+        riderName: identity.displayName,
+        routeSummary: `${ride.pickup} -> ${ride.dropoff}`
+      });
+      if (outcome.status === 'verified') {
+        const ok = await handlePaymentSelect('UPI');
+        if (ok) {
+          setDemoPaymentRef(outcome.paymentId);
+          setDemoPaidChannel('UPI');
+        }
+        return;
+      }
+      if (outcome.status === 'fallback_sandbox') {
+        setRazorpayMethod('UPI');
+        setRazorpayOpen(true);
+      }
+    } catch (rzpError) {
+      setError(rzpError instanceof Error ? rzpError.message : 'Razorpay Test Checkout failed.');
+    } finally {
+      setRazorpayProcessing(false);
     }
   };
 
@@ -1103,17 +1135,19 @@ export default function TripLiveScreen() {
                       <SpringPressable
                         haptic="selection"
                         disabled={submittingPayment || razorpayProcessing}
-                        onPress={() => {
-                          setRazorpayMethod('UPI');
-                          setRazorpayOpen(true);
-                        }}
+                        onPress={() => void handleLaunchRazorpay()}
                         accessibilityRole="button"
-                        accessibilityLabel="Pay with Razorpay Demo"
-                        style={styles.razorpayBtn}
+                        accessibilityLabel="Pay with Razorpay Test Checkout"
+                        style={[
+                          styles.razorpayBtn,
+                          (submittingPayment || razorpayProcessing) && styles.disabledBtn
+                        ]}
                       >
                         <CreditCard size={15} color={theme.color.ctaText} />
                         <Text style={styles.razorpayBtnText}>
-                          Pay ₹{(receiptBreakdown?.totalInr ?? receiptQuote.amount).toFixed(0)} · Razorpay Demo
+                          {razorpayProcessing && !razorpayOpen
+                            ? 'Opening Razorpay...'
+                            : `Pay ₹${(receiptBreakdown?.totalInr ?? receiptQuote.amount).toFixed(0)} · Razorpay`}
                         </Text>
                       </SpringPressable>
                       <SpringPressable
