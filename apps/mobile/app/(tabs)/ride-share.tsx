@@ -586,7 +586,8 @@ export default function RideShareScreen() {
       const meta = parseCommutePoolMeta(pool);
       if (filterMode !== 'all' && meta.vehicleMode !== filterMode) return false;
       if (!q) return true;
-      const haystack = `${pool.origin} ${pool.destination} ${pool.hostName} ${meta.noteText}`.toLowerCase();
+      const haystack =
+        `${pool.origin} ${pool.destination} ${pool.hostName} ${meta.vehicleModel} ${meta.logoutWindow} ${meta.noteText}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [corridorQuery, filterMode, pools]);
@@ -1537,6 +1538,11 @@ export default function RideShareScreen() {
               </View>
 
               <View style={styles.publishBlock}>
+                {poolStatus && !poolStatusOk ? (
+                  <View accessibilityRole="alert" style={styles.statusBanner}>
+                    <Text style={styles.statusBannerText}>{poolStatus}</Text>
+                  </View>
+                ) : null}
                 <SpringPressable
                   onPress={() => void onHost()}
                   disabled={busyHost}
@@ -1681,12 +1687,25 @@ export default function RideShareScreen() {
       {/* Co-Rider Pool Group Chat Sheet */}
       <AppleBottomSheet visible={Boolean(chatPool)} onClose={() => setChatPool(null)}>
         <View style={styles.poolChatHeader}>
-          <Text style={styles.poolChatTitle}>
-            {chatPool ? `${chatPool.origin} → ${chatPool.destination}` : 'Pool Chat'}
-          </Text>
-          <Text style={styles.poolChatSub}>
-            Co-riders coordination · {chatPool?.members.length ?? 0} verified members
-          </Text>
+          <View style={styles.topRow}>
+            <View style={styles.topCopy}>
+              <Text style={styles.poolChatTitle}>
+                {chatPool ? `${chatPool.origin} → ${chatPool.destination}` : 'Pool Chat'}
+              </Text>
+              <Text style={styles.poolChatSub}>
+                Co-riders coordination · {chatPool?.members.length ?? 0} verified members
+              </Text>
+            </View>
+            <SpringPressable
+              haptic="light"
+              onPress={() => setChatPool(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Close pool chat"
+              style={styles.editPathBtn}
+            >
+              <Text style={styles.editPathText}>Close</Text>
+            </SpringPressable>
+          </View>
         </View>
 
         <ScrollView style={styles.poolChatThread} showsVerticalScrollIndicator={false}>
@@ -1722,6 +1741,8 @@ export default function RideShareScreen() {
             value={chatDraft}
             onChangeText={setChatDraft}
             maxLength={300}
+            returnKeyType="send"
+            onSubmitEditing={() => void onSendPoolChat()}
             placeholder="Message pool co-riders..."
             placeholderTextColor={theme.color.muted}
             style={styles.chatInput}
