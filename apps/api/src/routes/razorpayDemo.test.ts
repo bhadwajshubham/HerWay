@@ -149,4 +149,51 @@ describe('razorpay test-mode demo routes', () => {
     expect(res.json()).toMatchObject({ error: { code: 'RAZORPAY_UPSTREAM_ERROR' } });
     await app.close();
   });
+
+  it('creates and confirms UPI sandbox intent with live backend fetch and UTR (no KYC required)', async () => {
+    const app = Fastify({ logger: false });
+    registerRazorpayDemoRoutes(app, { getCredentials: () => null });
+
+    const badVpa = await app.inject({
+      method: 'POST',
+      url: '/api/v1/demo/payments/upi-sandbox/intent',
+      headers: { 'idempotency-key': 'upi-bad-vpa-01' },
+      payload: { rideId: 'ride-101', amountInr: 180, app: 'GPAY', vpa: 'not-a-vpa' }
+    });
+    expect(badVpa.statusCode).toBe(400);
+
+    const intent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/demo/payments/upi-sandbox/intent',
+      headers: { 'idempotency-key': 'upi-intent-ok-01' },
+      payload: { rideId: 'ride-101', amountInr: 195, app: 'PHONEPE', vpa: 'asha@ybl' }
+    });
+    expect(intent.statusCode).toBe(201);
+    const intentJson = intent.json();
+    expect(intentJson).toMatchObject({
+      testMode: true,
+      amountPaise: 19500,
+      currency: 'INR',
+      app: 'PHONEPE',
+      payerVpa: 'asha@ybl',
+      merchantVpa: 'herway.demo@okicici'
+    });
+
+    const confirm = await app.inject({
+      method: 'POST',
+      url: '/api/v1/demo/payments/upi-sandbox/confirm',
+      headers: { 'idempotency-key': 'upi-confirm-ok-01' },
+      payload: { rideId: 'ride-101', orderId: intentJson.orderId, app: 'PHONEPE' }
+    });
+    expect(confirm.statusCode).toBe(200);
+    expect(confirm.json()).toMatchObject({
+      verified: true,
+      testMode: true,
+      rideId: 'ride-101',
+      orderId: intentJson.orderId,
+      app: 'PHONEPE'
+    });
+    expect(String(confirm.json().utr)).toMatch(/^4\d{10,12}$/);
+    await app.close();
+  });
 });

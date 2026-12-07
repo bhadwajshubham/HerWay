@@ -7,6 +7,7 @@ import {
   Share,
   StyleSheet,
   Text,
+  TextInput,
   View
 } from 'react-native';
 import {
@@ -49,7 +50,11 @@ import { VehicleShowcase } from '../src/components/VehicleShowcase';
 import { FadeIn, PopIn, Pulse } from '../src/components/motion';
 import { OpenStreetMap } from '../src/components/OpenStreetMap';
 import { hapticLight, hapticSelection, hapticSuccess, hapticWarning } from '../src/lib/haptics';
-import { runRazorpayTestCheckout } from '../src/lib/razorpayDemo';
+import {
+  runRazorpayTestCheckout,
+  runUpiSandboxFetchSettlement,
+  type SandboxUpiApp
+} from '../src/lib/razorpayDemo';
 import {
   advanceDemoRide,
   cancelRide,
@@ -158,6 +163,10 @@ export default function TripLiveScreen() {
   const [submittingPayment, setSubmittingPayment] = useState(false);
   const [razorpayOpen, setRazorpayOpen] = useState(false);
   const [razorpayMethod, setRazorpayMethod] = useState<'UPI' | 'CARD' | 'CASH'>('UPI');
+  const [upiApp, setUpiApp] = useState<Exclude<SandboxUpiApp, 'CARD'>>('GPAY');
+  const [upiVpa, setUpiVpa] = useState('');
+  const [upiStageLabel, setUpiStageLabel] = useState('');
+  const [upiSandboxErr, setUpiSandboxErr] = useState('');
   const [razorpayProcessing, setRazorpayProcessing] = useState(false);
   const [demoPaymentRef, setDemoPaymentRef] = useState('');
   const [demoPaidChannel, setDemoPaidChannel] = useState<'UPI' | 'CARD' | 'CASH' | null>(null);
@@ -398,21 +407,41 @@ export default function TripLiveScreen() {
     if (!ride || !identity.uid || razorpayProcessing || submittingPayment) return;
     setRazorpayProcessing(true);
     setError('');
+    setUpiSandboxErr('');
+    setUpiStageLabel('');
     try {
-      if (razorpayMethod !== 'CASH') {
-        await new Promise((resolve) => setTimeout(resolve, 750));
+      if (razorpayMethod === 'CASH') {
+        const ok = await handlePaymentSelect('CASH');
+        if (ok) {
+          const suffix = ride.rideId.slice(-5).replace(/[^a-zA-Z0-9]/g, '') || 'demo';
+          setDemoPaymentRef(`cash_demo_${suffix}`);
+          setDemoPaidChannel('CASH');
+          setRazorpayOpen(false);
+        }
+        return;
       }
-      const mappedMethod: RidePaymentMethod = razorpayMethod === 'CASH' ? 'CASH' : 'UPI';
-      const ok = await handlePaymentSelect(mappedMethod);
+
+      const totalInr = receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 180;
+      const settlement = await runUpiSandboxFetchSettlement({
+        rideId: ride.rideId,
+        amountInr: totalInr,
+        app: razorpayMethod === 'CARD' ? 'CARD' : upiApp,
+        vpa: razorpayMethod === 'UPI' ? upiVpa : undefined,
+        onStageChange: setUpiStageLabel
+      });
+      const ok = await handlePaymentSelect('UPI');
       if (ok) {
-        const suffix = ride.rideId.slice(-5).replace(/[^a-zA-Z0-9]/g, '') || 'demo';
-        const stamp = Date.now().toString(36).slice(-4);
-        setDemoPaymentRef(`pay_demo_${suffix}_${stamp}`);
+        setDemoPaymentRef(`${settlement.paymentId} · UTR ${settlement.utr}`);
         setDemoPaidChannel(razorpayMethod);
         setRazorpayOpen(false);
       }
+    } catch (confirmErr) {
+      setUpiSandboxErr(
+        confirmErr instanceof Error ? confirmErr.message : 'Could not complete UPI demo settlement.'
+      );
     } finally {
       setRazorpayProcessing(false);
+      setUpiStageLabel('');
     }
   };
 
@@ -1360,10 +1389,68 @@ export default function TripLiveScreen() {
             })}
           </View>
 
+          {razorpayMethod === 'UPI' ? (
+            <View style={styles.upiPickerBox}>
+              <View style={styles.upiAppRow}>
+                {(
+                  [
+                    { id: 'GPAY', label: 'GPay' },
+                    { id: 'PHONEPE', label: 'PhonePe' },
+                    { id: 'PAYTM', label: 'Paytm' },
+                    { id: 'BHIM', label: 'BHIM' }
+                  ] as const
+                ).map((item) => {
+                  const active = upiApp === item.id;
+                  return (
+                    <SpringPressable
+                      key={item.id}
+                      haptic="selection"
+                      disabled={razorpayProcessing}
+                      onPress={() => setUpiApp(item.id)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[styles.upiAppChip, active && styles.upiAppChipActive]}
+                    >
+                      <Text style={[styles.upiAppChipText, active && styles.upiAppChipTextActive]}>
+                        {item.label}
+                      </Text>
+                    </SpringPressable>
+                  );
+                })}
+              </View>
+              <TextInput
+                value={upiVpa}
+                onChangeText={(text) => {
+                  setUpiVpa(text);
+                  if (upiSandboxErr) setUpiSandboxErr('');
+                }}
+                editable={!razorpayProcessing}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Optional UPI ID (e.g. you@okicici)"
+                placeholderTextColor={theme.color.muted}
+                accessibilityLabel="Optional UPI ID"
+                style={styles.upiVpaInput}
+              />
+            </View>
+          ) : null}
+
+          {upiStageLabel ? (
+            <View style={styles.upiStageBanner}>
+              <Text style={styles.upiStageText}>{upiStageLabel}</Text>
+            </View>
+          ) : null}
+
+          {upiSandboxErr ? (
+            <View accessibilityRole="alert" style={styles.upiErrorBanner}>
+              <Text style={styles.upiErrorText}>{upiSandboxErr}</Text>
+            </View>
+          ) : null}
+
           <View style={styles.rzpDisclaimer}>
             <ShieldCheck size={14} color={theme.color.muted} />
             <Text style={styles.rzpDisclaimerText}>
-              Simulated Razorpay Demo Gateway · No real charge or live bank API call is executed.
+              UPI &amp; Razorpay Sandbox Demo (No PAN/KYC needed) · Server order &amp; UTR fetch simulated with ₹0 real money debited.
             </Text>
           </View>
 
@@ -1376,10 +1463,12 @@ export default function TripLiveScreen() {
           >
             <Text style={styles.rzpPayBtnText}>
               {razorpayProcessing
-                ? 'Verifying with Razorpay Demo...'
+                ? 'Processing UPI Request...'
                 : razorpayMethod === 'CASH'
                   ? 'Confirm Cash Settlement'
-                  : `Simulate Pay ₹${(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)}`}
+                  : razorpayMethod === 'UPI'
+                    ? `Pay ₹${(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)} via ${upiApp === 'GPAY' ? 'GPay' : upiApp === 'PHONEPE' ? 'PhonePe' : upiApp === 'PAYTM' ? 'Paytm' : 'BHIM'}`
+                    : `Simulate Pay ₹${(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)}`}
             </Text>
           </SpringPressable>
         </View>
@@ -2395,6 +2484,74 @@ function createStyles(theme: AppTheme) {
     color: theme.color.ctaText,
     fontSize: 15,
     fontFamily: theme.font.bold
+  },
+  upiPickerBox: {
+    gap: 8
+  },
+  upiAppRow: {
+    flexDirection: 'row',
+    gap: 8
+  },
+  upiAppChip: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  upiAppChipActive: {
+    borderColor: theme.color.primary,
+    backgroundColor: theme.color.primarySoft
+  },
+  upiAppChipText: {
+    color: theme.color.textSecondary,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
+  },
+  upiAppChipTextActive: {
+    color: theme.color.primary,
+    fontFamily: theme.font.bold
+  },
+  upiVpaInput: {
+    minHeight: 42,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border,
+    paddingHorizontal: 12,
+    color: theme.color.ink,
+    fontSize: 13,
+    fontFamily: theme.font.regular
+  },
+  upiStageBanner: {
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.safeSoft,
+    borderWidth: 1,
+    borderColor: theme.color.safeBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 9
+  },
+  upiStageText: {
+    color: theme.color.safe,
+    fontSize: 12,
+    fontFamily: theme.font.semibold,
+    textAlign: 'center'
+  },
+  upiErrorBanner: {
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.sosSoft,
+    borderWidth: 1,
+    borderColor: theme.color.sosBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 8
+  },
+  upiErrorText: {
+    color: theme.color.danger,
+    fontSize: 12,
+    fontFamily: theme.font.semibold
   }
   });
 }

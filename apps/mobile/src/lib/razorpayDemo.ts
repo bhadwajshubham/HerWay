@@ -21,6 +21,111 @@ export type RazorpayLaunchOutcome =
   | { status: 'dismissed' }
   | { status: 'fallback_sandbox' };
 
+export type SandboxUpiApp = 'GPAY' | 'PHONEPE' | 'PAYTM' | 'BHIM' | 'CARD';
+
+export interface SandboxUpiSettlement {
+  orderId: string;
+  paymentId: string;
+  utr: string;
+  payerVpa: string;
+}
+
+export async function runUpiSandboxFetchSettlement(params: {
+  rideId: string;
+  amountInr: number;
+  app: SandboxUpiApp;
+  vpa?: string;
+  onStageChange?: (stageLabel: string) => void;
+}): Promise<SandboxUpiSettlement> {
+  const cleanVpa = params.vpa?.trim() || undefined;
+  params.onStageChange?.('Fetching UPI order & merchant VPA...');
+
+  let orderId = `order_upi_${Date.now().toString(36)}`;
+  let payerVpa = cleanVpa ?? 'rider.demo@okicici';
+
+  try {
+    const intentRes = await fetch(`${getApiUrl()}/api/v1/demo/payments/upi-sandbox/intent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': createIdempotencyKey('upi-int')
+      },
+      body: JSON.stringify({
+        rideId: params.rideId,
+        amountInr: params.amountInr,
+        app: params.app,
+        ...(cleanVpa ? { vpa: cleanVpa } : {})
+      })
+    });
+
+    const intentBody = (await intentRes.json().catch(() => null)) as {
+      orderId?: string;
+      payerVpa?: string;
+      error?: { message?: string };
+    } | null;
+
+    if (intentRes.status === 400) {
+      throw new Error(intentBody?.error?.message ?? 'Invalid UPI ID format.');
+    }
+    if (intentRes.ok && intentBody?.orderId) {
+      orderId = intentBody.orderId;
+      if (intentBody.payerVpa) payerVpa = intentBody.payerVpa;
+    }
+  } catch (err) {
+    if (err instanceof Error && /valid upi id|invalid/i.test(err.message)) {
+      throw err;
+    }
+  }
+
+  const appNameMap: Record<SandboxUpiApp, string> = {
+    GPAY: 'Google Pay',
+    PHONEPE: 'PhonePe',
+    PAYTM: 'Paytm',
+    BHIM: 'BHIM UPI',
+    CARD: '3DS Test Bank'
+  };
+  params.onStageChange?.(`Request sent to ${appNameMap[params.app]} (${payerVpa})...`);
+  await new Promise((resolve) => setTimeout(resolve, 650));
+
+  params.onStageChange?.('Verifying UTR & confirming settlement...');
+  try {
+    const confirmRes = await fetch(`${getApiUrl()}/api/v1/demo/payments/upi-sandbox/confirm`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': createIdempotencyKey('upi-cfm')
+      },
+      body: JSON.stringify({
+        rideId: params.rideId,
+        orderId,
+        app: params.app
+      })
+    });
+    const confirmBody = (await confirmRes.json().catch(() => null)) as {
+      verified?: boolean;
+      paymentId?: string;
+      utr?: string;
+    } | null;
+    if (confirmRes.ok && confirmBody?.verified && confirmBody.paymentId && confirmBody.utr) {
+      return {
+        orderId,
+        paymentId: confirmBody.paymentId,
+        utr: confirmBody.utr,
+        payerVpa
+      };
+    }
+  } catch {
+    // Offline fallback below
+  }
+
+  return {
+    orderId,
+    paymentId: `pay_upi_${Date.now().toString(36)}`,
+    utr: `4${Date.now().toString().slice(-11)}`,
+    payerVpa
+  };
+}
+
 let scriptPromise: Promise<boolean> | null = null;
 
 function createIdempotencyKey(prefix: string): string {

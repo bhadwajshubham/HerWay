@@ -24,6 +24,27 @@ const VerifyPaymentBodySchema = z
   })
   .strict();
 
+const UpiSandboxIntentBodySchema = z
+  .object({
+    rideId: z.string().trim().min(1).max(128),
+    amountInr: z.number().min(1).max(50_000),
+    app: z.enum(['GPAY', 'PHONEPE', 'PAYTM', 'BHIM', 'CARD']).default('GPAY'),
+    vpa: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$/, 'Enter a valid UPI ID (e.g. name@okicici)')
+      .optional()
+  })
+  .strict();
+
+const UpiSandboxConfirmBodySchema = z
+  .object({
+    rideId: z.string().trim().min(1).max(128),
+    orderId: z.string().trim().min(6).max(80),
+    app: z.enum(['GPAY', 'PHONEPE', 'PAYTM', 'BHIM', 'CARD']).default('GPAY')
+  })
+  .strict();
+
 const RazorpayOrderResponseSchema = z.object({
   id: z.string().min(1),
   amount: z.number().int().positive(),
@@ -293,6 +314,116 @@ export function registerRazorpayDemoRoutes(
       rideId: parsed.data.rideId,
       orderId: parsed.data.razorpayOrderId,
       paymentId: parsed.data.razorpayPaymentId
+    };
+    idempotentResponses.set(cacheKey, {
+      statusCode: 200,
+      body: responseBody,
+      requestHash: payloadHash
+    });
+    return reply.status(200).send(responseBody);
+  });
+
+  app.post('/api/v1/demo/payments/upi-sandbox/intent', async (request, reply) => {
+    const idempotencyKey = requireIdempotencyKey(request, reply);
+    if (!idempotencyKey) return reply;
+
+    const parsed = UpiSandboxIntentBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid UPI sandbox payload',
+          requestId: request.id
+        }
+      });
+    }
+
+    const cacheKey = `upi-intent|${idempotencyKey}`;
+    const payloadHash = hashPayload(parsed.data);
+    const cached = idempotentResponses.get(cacheKey);
+    if (cached) {
+      if (cached.requestHash !== payloadHash) {
+        return reply.status(409).send({
+          error: {
+            code: 'IDEMPOTENCY_CONFLICT',
+            message: 'Idempotency-Key reused with different UPI parameters',
+            requestId: request.id
+          }
+        });
+      }
+      return reply.status(cached.statusCode).send(cached.body);
+    }
+
+    const amountPaise = Math.max(100, Math.round(parsed.data.amountInr * 100));
+    const orderId = `order_upi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const defaultVpaMap = {
+      GPAY: 'rider.demo@okicici',
+      PHONEPE: 'rider.demo@ybl',
+      PAYTM: 'rider.demo@paytm',
+      BHIM: 'rider.demo@upi',
+      CARD: 'visa-4242@demo'
+    } as const;
+
+    const responseBody = {
+      testMode: true as const,
+      orderId,
+      amountPaise,
+      currency: 'INR',
+      app: parsed.data.app,
+      payerVpa: parsed.data.vpa ?? defaultVpaMap[parsed.data.app],
+      merchantVpa: 'herway.demo@okicici'
+    };
+    idempotentResponses.set(cacheKey, {
+      statusCode: 201,
+      body: responseBody,
+      requestHash: payloadHash
+    });
+    return reply.status(201).send(responseBody);
+  });
+
+  app.post('/api/v1/demo/payments/upi-sandbox/confirm', async (request, reply) => {
+    const idempotencyKey = requireIdempotencyKey(request, reply);
+    if (!idempotencyKey) return reply;
+
+    const parsed = UpiSandboxConfirmBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid UPI confirm payload',
+          requestId: request.id
+        }
+      });
+    }
+
+    const cacheKey = `upi-confirm|${idempotencyKey}`;
+    const payloadHash = hashPayload(parsed.data);
+    const cached = idempotentResponses.get(cacheKey);
+    if (cached) {
+      if (cached.requestHash !== payloadHash) {
+        return reply.status(409).send({
+          error: {
+            code: 'IDEMPOTENCY_CONFLICT',
+            message: 'Idempotency-Key reused with different UPI confirmation payload',
+            requestId: request.id
+          }
+        });
+      }
+      return reply.status(cached.statusCode).send(cached.body);
+    }
+
+    const suffix = Date.now().toString().slice(-8);
+    const paymentId = `pay_upi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const utr = `4${suffix}${Math.floor(100 + Math.random() * 899)}`;
+
+    const responseBody = {
+      verified: true as const,
+      testMode: true as const,
+      rideId: parsed.data.rideId,
+      orderId: parsed.data.orderId,
+      paymentId,
+      utr,
+      app: parsed.data.app
     };
     idempotentResponses.set(cacheKey, {
       statusCode: 200,

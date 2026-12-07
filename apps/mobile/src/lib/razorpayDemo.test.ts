@@ -8,7 +8,7 @@ vi.mock('../config/apiUrl', () => ({
   getApiUrl: () => 'http://127.0.0.1:3000'
 }));
 
-import { runRazorpayTestCheckout } from './razorpayDemo';
+import { runRazorpayTestCheckout, runUpiSandboxFetchSettlement } from './razorpayDemo';
 
 describe('runRazorpayTestCheckout', () => {
   afterEach(() => {
@@ -96,6 +96,50 @@ describe('runRazorpayTestCheckout', () => {
       status: 'verified',
       paymentId: 'pay_Demo01',
       orderId: 'order_Demo01'
+    });
+  });
+
+  it('fetches UPI sandbox order, progresses collect stages, and returns UTR', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            testMode: true,
+            orderId: 'order_upi_test1',
+            payerVpa: 'asha@okicici'
+          }),
+          { status: 201 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            verified: true,
+            paymentId: 'pay_upi_test1',
+            utr: '412345678901'
+          }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const stages: string[] = [];
+    const result = await runUpiSandboxFetchSettlement({
+      rideId: 'ride-777',
+      amountInr: 180,
+      app: 'GPAY',
+      vpa: 'asha@okicici',
+      onStageChange: (label) => stages.push(label)
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(stages.length).toBeGreaterThanOrEqual(3);
+    expect(result).toEqual({
+      orderId: 'order_upi_test1',
+      paymentId: 'pay_upi_test1',
+      utr: '412345678901',
+      payerVpa: 'asha@okicici'
     });
   });
 });
