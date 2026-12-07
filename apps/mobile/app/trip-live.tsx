@@ -13,10 +13,12 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  CreditCard,
   EyeOff,
   Headphones,
   KeyRound,
   Lightbulb,
+  Lock,
   MessageCircle,
   Navigation,
   IndianRupee,
@@ -25,8 +27,10 @@ import {
   Share2,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Star,
-  Users
+  Users,
+  Wallet
 } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
@@ -57,7 +61,7 @@ import {
 import { subscribeLiveLocation, type LiveFix } from '../src/firebase/liveLocation';
 import { getActiveRideId } from '../src/firebase/activeRide';
 import { useIdentity } from '../src/firebase/useIdentity';
-import { formatFareBreakdown, quoteFareForRoute } from '../src/domain/fare';
+import { quoteFareForRoute, resolveFareReceipt } from '../src/domain/fare';
 import {
   fetchOsrmRoute,
   formatDistanceKm,
@@ -151,6 +155,11 @@ export default function TripLiveScreen() {
   const [cancelling, setCancelling] = useState(false);
   const [beaconOpen, setBeaconOpen] = useState(false);
   const [submittingPayment, setSubmittingPayment] = useState(false);
+  const [razorpayOpen, setRazorpayOpen] = useState(false);
+  const [razorpayMethod, setRazorpayMethod] = useState<'UPI' | 'CARD' | 'CASH'>('UPI');
+  const [razorpayProcessing, setRazorpayProcessing] = useState(false);
+  const [demoPaymentRef, setDemoPaymentRef] = useState('');
+  const [demoPaidChannel, setDemoPaidChannel] = useState<'UPI' | 'CARD' | 'CASH' | null>(null);
   const [guardianActive, setGuardianActive] = useState(false);
   const [guardianRemainingSec, setGuardianRemainingSec] = useState(SAFE_STEP_INITIAL_SECONDS);
   const [guardianConfirmed, setGuardianConfirmed] = useState(false);
@@ -242,6 +251,13 @@ export default function TripLiveScreen() {
     if (!ride.pickupPoint || !ride.dropoffPoint) return null;
     return quoteFareForRoute('calm', route, ride.pickupPoint, ride.dropoffPoint, ride.updatedAt);
   }, [ride, route]);
+  const receiptBreakdown = useMemo(
+    () =>
+      receiptQuote
+        ? resolveFareReceipt(receiptQuote, { safeStepEnabled: Boolean(ride?.safeStepWait) })
+        : null,
+    [receiptQuote, ride?.safeStepWait]
+  );
 
   useEffect(() => {
     if (!liveFix || !isActive) return;
@@ -330,17 +346,41 @@ export default function TripLiveScreen() {
       (ride.status === 'DRIVER_ACCEPTED' || ride.status === 'ARRIVED')
   );
 
-  const handlePaymentSelect = async (method: RidePaymentMethod) => {
-    if (!ride || !identity.uid || submittingPayment) return;
+  const handlePaymentSelect = async (method: RidePaymentMethod): Promise<boolean> => {
+    if (!ride || !identity.uid || submittingPayment) return false;
     setSubmittingPayment(true);
     setError('');
     try {
       await selectRidePayment(ride.rideId, identity.uid, method);
       hapticSuccess();
+      return true;
     } catch (payError) {
       setError(payError instanceof Error ? payError.message : 'Could not update payment status');
+      return false;
     } finally {
       setSubmittingPayment(false);
+    }
+  };
+
+  const handleRazorpayDemoConfirm = async () => {
+    if (!ride || !identity.uid || razorpayProcessing || submittingPayment) return;
+    setRazorpayProcessing(true);
+    setError('');
+    try {
+      if (razorpayMethod !== 'CASH') {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
+      const mappedMethod: RidePaymentMethod = razorpayMethod === 'CASH' ? 'CASH' : 'UPI';
+      const ok = await handlePaymentSelect(mappedMethod);
+      if (ok) {
+        const suffix = ride.rideId.slice(-5).replace(/[^a-zA-Z0-9]/g, '') || 'demo';
+        const stamp = Date.now().toString(36).slice(-4);
+        setDemoPaymentRef(`pay_demo_${suffix}_${stamp}`);
+        setDemoPaidChannel(razorpayMethod);
+        setRazorpayOpen(false);
+      }
+    } finally {
+      setRazorpayProcessing(false);
     }
   };
 
@@ -1018,50 +1058,73 @@ export default function TripLiveScreen() {
                   <View style={styles.receiptRow}>
                     <Text style={styles.receiptLabel}>Fare formula</Text>
                     <Text style={styles.receiptValue} numberOfLines={3}>
-                      {formatFareBreakdown(receiptQuote)}
+                      {receiptBreakdown ? receiptBreakdown.baseFormulaText : ''}
                     </Text>
                   </View>
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receiptLabel}>Ride fare</Text>
+                    <Text style={styles.receiptValue}>
+                      ₹{(receiptBreakdown?.baseRideFareInr ?? receiptQuote.amount).toFixed(2)}
+                    </Text>
+                  </View>
+                  {receiptBreakdown && receiptBreakdown.safeStepFeeInr > 0 ? (
+                    <View style={styles.receiptRow}>
+                      <Text style={styles.receiptLabel}>Safe-Step 90s escort</Text>
+                      <Text style={styles.receiptValue}>
+                        +₹{receiptBreakdown.safeStepFeeInr.toFixed(2)}
+                      </Text>
+                    </View>
+                  ) : null}
                   <View style={styles.receiptDivider} />
                   <View style={styles.receiptRow}>
-                    <Text style={styles.receiptTotalLabel}>Estimated fare (INR)</Text>
-                    <Text style={styles.receiptTotal}>₹{receiptQuote.amount.toFixed(2)}</Text>
+                    <Text style={styles.receiptTotalLabel}>Estimated total (INR)</Text>
+                    <Text style={styles.receiptTotal}>
+                      ₹{(receiptBreakdown?.totalInr ?? receiptQuote.amount).toFixed(2)}
+                    </Text>
                   </View>
                   {ride.paymentStatus === 'PAID' ? (
                     <View accessibilityRole="alert" style={styles.paidBanner}>
                       <CheckCircle2 size={18} color={theme.color.success} />
                       <Text style={styles.paidText}>
-                        Payment confirmed via {ride.paymentMethod ?? 'UPI'} · Settled.
+                        Settled via {demoPaidChannel ?? ride.paymentMethod ?? 'UPI'}
+                        {demoPaymentRef ? ` · Demo Ref ${demoPaymentRef}` : ' · Demo Settled'}
                       </Text>
                     </View>
                   ) : ride.paymentStatus === 'PENDING_CONFIRMATION' ? (
                     <View accessibilityRole="alert" style={styles.paidBanner}>
                       <CheckCircle2 size={18} color={theme.color.primary} />
                       <Text style={[styles.paidText, { color: theme.color.ink }]}>
-                        {ride.paymentMethod ?? 'Payment'} submitted · Waiting for captain
-                        confirmation.
+                        {demoPaidChannel ?? ride.paymentMethod ?? 'Payment'} submitted
+                        {demoPaymentRef ? ` (${demoPaymentRef})` : ''} · Awaiting captain confirmation.
                       </Text>
                     </View>
                   ) : isRider ? (
                     <View style={styles.paidChoices}>
                       <SpringPressable
                         haptic="selection"
-                        disabled={submittingPayment}
-                        onPress={() => void handlePaymentSelect('UPI')}
+                        disabled={submittingPayment || razorpayProcessing}
+                        onPress={() => {
+                          setRazorpayMethod('UPI');
+                          setRazorpayOpen(true);
+                        }}
                         accessibilityRole="button"
-                        accessibilityLabel="Mark paid via UPI"
-                        style={styles.paidChoice}
+                        accessibilityLabel="Pay with Razorpay Demo"
+                        style={styles.razorpayBtn}
                       >
-                        <Text style={styles.paidChoiceText}>Paid via UPI</Text>
+                        <CreditCard size={15} color={theme.color.ctaText} />
+                        <Text style={styles.razorpayBtnText}>
+                          Pay ₹{(receiptBreakdown?.totalInr ?? receiptQuote.amount).toFixed(0)} · Razorpay Demo
+                        </Text>
                       </SpringPressable>
                       <SpringPressable
                         haptic="selection"
-                        disabled={submittingPayment}
+                        disabled={submittingPayment || razorpayProcessing}
                         onPress={() => void handlePaymentSelect('CASH')}
                         accessibilityRole="button"
                         accessibilityLabel="Mark paid via Cash"
-                        style={styles.paidChoice}
+                        style={styles.paidChoiceCompact}
                       >
-                        <Text style={styles.paidChoiceText}>Paid via Cash</Text>
+                        <Text style={styles.paidChoiceText}>Cash</Text>
                       </SpringPressable>
                     </View>
                   ) : null}
@@ -1186,6 +1249,105 @@ export default function TripLiveScreen() {
               ) : null}
             </View>
           ) : null}
+        </View>
+      </AppleBottomSheet>
+
+      {/* Simulated Razorpay Demo Checkout Sheet */}
+      <AppleBottomSheet
+        visible={razorpayOpen}
+        onClose={() => {
+          if (!razorpayProcessing) setRazorpayOpen(false);
+        }}
+      >
+        <View style={styles.rzpContainer}>
+          <View style={styles.rzpHeader}>
+            <View>
+              <View style={styles.rzpBrandBadge}>
+                <Lock size={11} color={theme.color.safe} />
+                <Text style={styles.rzpBrandText}>RAZORPAY SANDBOX DEMO</Text>
+              </View>
+              <Text style={styles.rzpMerchant}>HerWay Women Mobility</Text>
+            </View>
+            <View style={styles.rzpAmountBox}>
+              <Text style={styles.rzpAmountLabel}>DEMO PAYABLE</Text>
+              <Text style={styles.rzpAmountValue}>
+                ₹{(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.rzpMethodList}>
+            {(
+              [
+                {
+                  id: 'UPI',
+                  title: 'UPI Instant (GPay · PhonePe · Paytm)',
+                  sub: 'Simulated VPA collect · herway@okicici (Test)',
+                  Icon: Smartphone
+                },
+                {
+                  id: 'CARD',
+                  title: 'Debit / Credit Card (Test Visa •••• 4242)',
+                  sub: 'Simulated 3DS sandbox authorization',
+                  Icon: CreditCard
+                },
+                {
+                  id: 'CASH',
+                  title: 'Cash on Drop',
+                  sub: 'Pay Captain directly & log settlement',
+                  Icon: Wallet
+                }
+              ] as const
+            ).map((option) => {
+              const selected = razorpayMethod === option.id;
+              const OptionIcon = option.Icon;
+              return (
+                <SpringPressable
+                  key={option.id}
+                  haptic="selection"
+                  disabled={razorpayProcessing}
+                  onPress={() => setRazorpayMethod(option.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={[styles.rzpMethodRow, selected && styles.rzpMethodRowActive]}
+                >
+                  <View style={styles.rzpMethodIcon}>
+                    <OptionIcon
+                      size={16}
+                      color={selected ? theme.color.safe : theme.color.textSecondary}
+                    />
+                  </View>
+                  <View style={styles.rzpMethodCopy}>
+                    <Text style={styles.rzpMethodTitle}>{option.title}</Text>
+                    <Text style={styles.rzpMethodSub}>{option.sub}</Text>
+                  </View>
+                </SpringPressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.rzpDisclaimer}>
+            <ShieldCheck size={14} color={theme.color.muted} />
+            <Text style={styles.rzpDisclaimerText}>
+              Simulated Razorpay Demo Gateway · No real charge or live bank API call is executed.
+            </Text>
+          </View>
+
+          <SpringPressable
+            haptic="light"
+            disabled={razorpayProcessing || submittingPayment}
+            onPress={() => void handleRazorpayDemoConfirm()}
+            accessibilityRole="button"
+            style={[styles.rzpPayBtn, (razorpayProcessing || submittingPayment) && styles.disabledBtn]}
+          >
+            <Text style={styles.rzpPayBtnText}>
+              {razorpayProcessing
+                ? 'Verifying with Razorpay Demo...'
+                : razorpayMethod === 'CASH'
+                  ? 'Confirm Cash Settlement'
+                  : `Simulate Pay ₹${(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)}`}
+            </Text>
+          </SpringPressable>
         </View>
       </AppleBottomSheet>
     </SafeAreaView>
@@ -1647,15 +1809,6 @@ function createStyles(theme: AppTheme) {
     gap: 8,
     marginTop: 14
   },
-  paidChoice: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.color.teal,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
   paidChoiceText: {
     color: theme.color.teal,
     fontSize: 12,
@@ -2064,6 +2217,149 @@ function createStyles(theme: AppTheme) {
   auditFlagText: {
     color: theme.color.sosSubtext,
     fontSize: 12,
+    fontFamily: theme.font.bold
+  },
+  razorpayBtn: {
+    flex: 2,
+    minHeight: 46,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12
+  },
+  razorpayBtnText: {
+    color: theme.color.ctaText,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  paidChoiceCompact: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.color.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10
+  },
+  rzpContainer: {
+    gap: 14,
+    paddingTop: 4
+  },
+  rzpHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.color.border
+  },
+  rzpBrandBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.safeSoft,
+    borderWidth: 1,
+    borderColor: theme.color.safeBorder
+  },
+  rzpBrandText: {
+    color: theme.color.safe,
+    fontSize: 10,
+    fontFamily: theme.font.bold,
+    letterSpacing: 0.7
+  },
+  rzpMerchant: {
+    marginTop: 6,
+    color: theme.color.ink,
+    fontSize: 16,
+    fontFamily: theme.font.bold
+  },
+  rzpAmountBox: {
+    alignItems: 'flex-end'
+  },
+  rzpAmountLabel: {
+    color: theme.color.muted,
+    fontSize: 10,
+    fontFamily: theme.font.semibold,
+    letterSpacing: 0.6
+  },
+  rzpAmountValue: {
+    color: theme.color.primary,
+    fontSize: 20,
+    fontFamily: theme.font.bold,
+    fontVariant: ['tabular-nums']
+  },
+  rzpMethodList: {
+    gap: 8
+  },
+  rzpMethodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.color.border
+  },
+  rzpMethodRowActive: {
+    borderColor: theme.color.safe,
+    backgroundColor: theme.color.safeSoft
+  },
+  rzpMethodIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: theme.color.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  rzpMethodCopy: {
+    flex: 1,
+    gap: 2
+  },
+  rzpMethodTitle: {
+    color: theme.color.ink,
+    fontSize: 13,
+    fontFamily: theme.font.bold
+  },
+  rzpMethodSub: {
+    color: theme.color.textSecondary,
+    fontSize: 11,
+    fontFamily: theme.font.regular
+  },
+  rzpDisclaimer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.color.surfaceElevated
+  },
+  rzpDisclaimerText: {
+    flex: 1,
+    color: theme.color.muted,
+    fontSize: 11,
+    fontFamily: theme.font.regular,
+    lineHeight: 16
+  },
+  rzpPayBtn: {
+    minHeight: 48,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.color.primary,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  rzpPayBtnText: {
+    color: theme.color.ctaText,
+    fontSize: 15,
     fontFamily: theme.font.bold
   }
   });

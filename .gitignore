@@ -13,3 +13,8 @@ coverage/
 
 
 .vercel/
+
+.npm-cache/
+.tiermux/
+.kilo/
+

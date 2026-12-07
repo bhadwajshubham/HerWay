@@ -40,6 +40,7 @@ import {
   completePool,
   createPool,
   declinePoolRequest,
+  isDemoPoolId,
   leavePool,
   requestPoolSeat,
   sendPoolMessage,
@@ -417,7 +418,7 @@ export default function RideShareScreen() {
     setBusyHost(true);
     setPoolStatus('');
     try {
-      await createPool(
+      const createdPoolId = await createPool(
         {
           uid: identity.uid,
           displayName: identity.displayName,
@@ -428,7 +429,11 @@ export default function RideShareScreen() {
       hapticSuccess();
       setEditingRoute(false);
       setPoolStatusOk(true);
-      setPoolStatus('Commute pool published to Firestore.');
+      setPoolStatus(
+        isDemoPoolId(createdPoolId)
+          ? 'Demo commute pool published locally.'
+          : 'Commute pool published.'
+      );
       setActiveTab('find');
     } catch (error) {
       setPoolStatusOk(false);
@@ -791,18 +796,36 @@ export default function RideShareScreen() {
               ) : visiblePools.length === 0 ? (
                 <View style={styles.emptyCard}>
                   <Users size={22} color={theme.color.muted} />
-                  <Text style={styles.emptyTitle}>No live pools match yet</Text>
-                  <Text style={styles.emptyBody}>
-                    Publish your Hyderabad office route so verified women commuters on your
-                    corridor can request a seat.
+                  <Text style={styles.emptyTitle}>
+                    {pools.length > 0 && (corridorQuery.trim() || filterMode !== 'all')
+                      ? 'No pools match your filter'
+                      : 'No live pools match yet'}
                   </Text>
-                  <SpringPressable
-                    onPress={() => setActiveTab('host')}
-                    accessibilityRole="button"
-                    style={styles.emptyCta}
-                  >
-                    <Text style={styles.emptyCtaText}>Host a Pool</Text>
-                  </SpringPressable>
+                  <Text style={styles.emptyBody}>
+                    {pools.length > 0 && (corridorQuery.trim() || filterMode !== 'all')
+                      ? 'Try clearing your search or switching back to all vehicles.'
+                      : 'Publish your Hyderabad office route so verified women commuters on your corridor can request a seat.'}
+                  </Text>
+                  {pools.length > 0 && (corridorQuery.trim() || filterMode !== 'all') ? (
+                    <SpringPressable
+                      onPress={() => {
+                        setCorridorQuery('');
+                        setFilterMode('all');
+                      }}
+                      accessibilityRole="button"
+                      style={styles.emptyCta}
+                    >
+                      <Text style={styles.emptyCtaText}>Clear filters</Text>
+                    </SpringPressable>
+                  ) : (
+                    <SpringPressable
+                      onPress={() => setActiveTab('host')}
+                      accessibilityRole="button"
+                      style={styles.emptyCta}
+                    >
+                      <Text style={styles.emptyCtaText}>Host a Pool</Text>
+                    </SpringPressable>
+                  )}
                 </View>
               ) : (
                 visiblePools.map((pool, index) => {
@@ -839,6 +862,15 @@ export default function RideShareScreen() {
                                   {daysLabel}
                                 </Text>
                               </View>
+                              {isHost ? (
+                                <View style={styles.editPathBtn}>
+                                  <Text style={styles.editPathText}>HOST</Text>
+                                </View>
+                              ) : isDemoPoolId(pool.poolId) ? (
+                                <View style={styles.corridorTagPill}>
+                                  <Text style={styles.corridorTagText}>DEMO</Text>
+                                </View>
+                              ) : null}
                             </View>
 
                             <View style={styles.miniTimeline}>
@@ -966,6 +998,7 @@ export default function RideShareScreen() {
                               <SpringPressable
                                 haptic="selection"
                                 onPress={() => {
+                                  const prevStatus = todayStatus;
                                   setTodayByPool((prev) => ({
                                     ...prev,
                                     [pool.poolId]: nextTodayStatus.id
@@ -976,6 +1009,10 @@ export default function RideShareScreen() {
                                       identity.uid,
                                       nextTodayStatus.id
                                     ).catch((err: unknown) => {
+                                      setTodayByPool((prev) => ({
+                                        ...prev,
+                                        [pool.poolId]: prevStatus
+                                      }));
                                       setPoolStatusOk(false);
                                       setPoolStatus(
                                         err instanceof Error ? err.message : 'Could not sync status.'

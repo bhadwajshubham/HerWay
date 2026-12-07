@@ -650,7 +650,7 @@ async function queryGeminiConcierge(
   request: ConciergeRequest
 ): Promise<ConciergeResponse | null> {
   const apiKey = config.GEMINI_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey || config.NODE_ENV === 'test') return null;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -1141,7 +1141,7 @@ export function registerConciergeRoutes(app: FastifyInstance): void {
       ...buildFallbackConciergeResponse(parsed.data),
       voiceName: resolvedVoice
     };
-    if (config.GEMINI_API_KEY && parsed.data.wantAudio !== false) {
+    if (config.GEMINI_API_KEY && config.NODE_ENV !== 'test' && parsed.data.wantAudio !== false) {
       const liveSynthesis = await synthesizeGeminiLiveWav(
         fallback.replyText,
         config.GEMINI_API_KEY,

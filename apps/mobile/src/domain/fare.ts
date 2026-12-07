@@ -1,4 +1,9 @@
-import { FareQuoteSchema, type FareQuote, type FareTier } from '@herway/shared';
+import {
+  FareQuoteSchema,
+  SAFE_STEP_GUARDIAN_BONUS_INR,
+  type FareQuote,
+  type FareTier
+} from '@herway/shared';
 import { estimateFallbackRoute, type OsrmRouteResult, type RoutePoint } from './osrm';
 
 export interface FareTierConfig {
@@ -25,8 +30,8 @@ export function quoteFare(
   quotedAt: number = Date.now()
 ): FareQuote {
   const config = FARE_TIERS[tier];
-  const distanceKm = Math.max(0, route.distanceKm);
-  const durationMin = Math.max(0, route.durationMin);
+  const distanceKm = roundInr(Math.max(0, route.distanceKm));
+  const durationMin = roundInr(Math.max(0, route.durationMin));
   const raw = config.base + config.perKm * distanceKm + config.perMin * durationMin;
   const amount = roundInr(Math.max(config.minimum, raw));
   const source = amount === config.minimum && raw < config.minimum ? 'minimum' : route.source;
@@ -36,8 +41,8 @@ export function quoteFare(
     base: config.base,
     perKm: config.perKm,
     perMin: config.perMin,
-    distanceKm: roundInr(distanceKm),
-    durationMin: roundInr(durationMin),
+    distanceKm,
+    durationMin,
     minimum: config.minimum,
     tier,
     source,
@@ -55,11 +60,68 @@ export function quoteFareForRoute(
   return quoteFare(tier, route ?? estimateFallbackRoute(pickup, dropoff), quotedAt);
 }
 
-export function formatFareBreakdown(quote: FareQuote): string {
-  const distance = quote.perKm * quote.distanceKm;
-  const duration = quote.perMin * quote.durationMin;
+export interface FareReceiptBreakdown {
+  baseFormulaText: string;
+  formulaText: string;
+  formulaRawInr: number;
+  baseRideFareInr: number;
+  minimumApplied: boolean;
+  safeStepFeeInr: number;
+  totalInr: number;
+}
+
+export function resolveFareReceipt(
+  quote: FareQuote,
+  options?: { safeStepEnabled?: boolean }
+): FareReceiptBreakdown {
+  const distanceCost = quote.perKm * quote.distanceKm;
+  const durationCost = quote.perMin * quote.durationMin;
+  const formulaRawInr = roundInr(quote.base + distanceCost + durationCost);
+  const safeStepFeeInr = options?.safeStepEnabled ? SAFE_STEP_GUARDIAN_BONUS_INR : 0;
+
+  const expectedCalculatedBase = roundInr(Math.max(quote.minimum, formulaRawInr));
+  const amountMatchesWithBonus =
+    safeStepFeeInr > 0 &&
+    roundInr(quote.amount) === roundInr(expectedCalculatedBase + safeStepFeeInr);
+  const amountMatchesBaseOnly = roundInr(quote.amount) === expectedCalculatedBase;
+
+  let baseRideFareInr: number;
+  if (safeStepFeeInr === 0) {
+    baseRideFareInr = roundInr(quote.amount);
+  } else if (amountMatchesWithBonus || amountMatchesBaseOnly) {
+    baseRideFareInr = expectedCalculatedBase;
+  } else {
+    baseRideFareInr = roundInr(Math.max(0, quote.amount - safeStepFeeInr));
+  }
+
+  const totalInr = roundInr(baseRideFareInr + safeStepFeeInr);
+  const minimumApplied =
+    quote.source === 'minimum' ||
+    (formulaRawInr < quote.minimum && baseRideFareInr === quote.minimum);
+
   const formula = `₹${quote.base} base + ₹${quote.perKm}/km × ${quote.distanceKm} km + ₹${quote.perMin}/min × ${quote.durationMin} min`;
-  return quote.source === 'minimum'
-    ? `${formula} = ₹${roundInr(quote.base + distance + duration)}; minimum ₹${quote.minimum} applied`
-    : `${formula} = ₹${quote.amount}`;
+  const baseFormulaText = minimumApplied
+    ? `${formula} = ₹${formulaRawInr.toFixed(2)}; minimum ₹${quote.minimum} applied`
+    : `${formula} = ₹${baseRideFareInr.toFixed(2)}`;
+  const formulaText =
+    safeStepFeeInr > 0
+      ? `${baseFormulaText} + ₹${safeStepFeeInr} Safe-Step = ₹${totalInr.toFixed(2)}`
+      : baseFormulaText;
+
+  return {
+    baseFormulaText,
+    formulaText,
+    formulaRawInr,
+    baseRideFareInr,
+    minimumApplied,
+    safeStepFeeInr,
+    totalInr
+  };
+}
+
+export function formatFareBreakdown(
+  quote: FareQuote,
+  options?: { safeStepEnabled?: boolean }
+): string {
+  return resolveFareReceipt(quote, options).formulaText;
 }

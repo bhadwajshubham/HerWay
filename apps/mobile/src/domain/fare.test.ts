@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { FareQuoteSchema } from '@herway/shared';
-import { FARE_TIERS, formatFareBreakdown, quoteFare, quoteFareForRoute } from './fare';
+import { FareQuoteSchema, SAFE_STEP_GUARDIAN_BONUS_INR } from '@herway/shared';
+import {
+  FARE_TIERS,
+  formatFareBreakdown,
+  quoteFare,
+  quoteFareForRoute,
+  resolveFareReceipt
+} from './fare';
 import type { OsrmRouteResult } from './osrm';
 
 const route: OsrmRouteResult = {
@@ -59,5 +65,30 @@ describe('fare quotes', () => {
     const comfort = quoteFare('comfort', sample, 1);
     expect(peer.amount).toBeLessThan(calm.amount);
     expect(calm.amount).toBeLessThan(comfort.amount);
+  });
+
+  it('keeps formula subtotal, Safe-Step bonus, and total in exact agreement', () => {
+    const baseQuote = quoteFare('calm', { distanceKm: 6.127, durationMin: 14.334, source: 'osrm' }, 1);
+    const storedWithSafeStep = {
+      ...baseQuote,
+      amount: baseQuote.amount + SAFE_STEP_GUARDIAN_BONUS_INR
+    };
+    const breakdown = resolveFareReceipt(storedWithSafeStep, { safeStepEnabled: true });
+    const recomputedFormula = Number(
+      (
+        baseQuote.base +
+        baseQuote.perKm * baseQuote.distanceKm +
+        baseQuote.perMin * baseQuote.durationMin
+      ).toFixed(2)
+    );
+    expect(breakdown.formulaRawInr).toBe(recomputedFormula);
+    expect(breakdown.baseRideFareInr).toBe(baseQuote.amount);
+    expect(breakdown.safeStepFeeInr).toBe(SAFE_STEP_GUARDIAN_BONUS_INR);
+    expect(breakdown.totalInr).toBe(
+      Number((breakdown.baseRideFareInr + breakdown.safeStepFeeInr).toFixed(2))
+    );
+    expect(formatFareBreakdown(storedWithSafeStep, { safeStepEnabled: true })).toContain(
+      `₹${breakdown.totalInr.toFixed(2)}`
+    );
   });
 });
