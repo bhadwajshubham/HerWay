@@ -33,6 +33,9 @@ const ConfigSchema = z
     RAZORPAY_KEY_ID: z.string().min(1).optional(),
     RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
     RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
+    STRIPE_PUBLISHABLE_KEY: z.string().min(1).optional(),
+    STRIPE_SECRET_KEY: z.string().min(1).optional(),
+    STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
     LIVE_SERVICE_ENABLED: z.enum(['true', 'false']).default('false')
   })
   .superRefine((value, ctx) => {
@@ -118,6 +121,29 @@ const ConfigSchema = z
         code: 'custom',
         path: ['RAZORPAY_KEY_ID'],
         message: 'Only Razorpay Test Mode keys (rzp_test_...) are permitted in demo builds'
+      });
+    }
+    const hasStripePub = Boolean(value.STRIPE_PUBLISHABLE_KEY);
+    const hasStripeSec = Boolean(value.STRIPE_SECRET_KEY);
+    if (hasStripePub && !value.STRIPE_PUBLISHABLE_KEY?.startsWith('pk_test_')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_PUBLISHABLE_KEY'],
+        message: 'Only Stripe Test Mode publishable keys (pk_test_...) are permitted'
+      });
+    }
+    if (hasStripeSec && !value.STRIPE_SECRET_KEY?.startsWith('sk_test_')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_SECRET_KEY'],
+        message: 'Only Stripe Test Mode secret keys (sk_test_...) are permitted'
+      });
+    }
+    if (hasStripePub && !hasStripeSec) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_SECRET_KEY'],
+        message: 'STRIPE_SECRET_KEY is required when STRIPE_PUBLISHABLE_KEY is set'
       });
     }
   });

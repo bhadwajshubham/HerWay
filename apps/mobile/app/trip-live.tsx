@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -55,6 +55,7 @@ import {
   runUpiSandboxFetchSettlement,
   type SandboxUpiApp
 } from '../src/lib/razorpayDemo';
+import { startStripeTestCheckout, verifyStripeTestSession } from '../src/lib/stripeDemo';
 import {
   advanceDemoRide,
   cancelRide,
@@ -148,8 +149,13 @@ export default function TripLiveScreen() {
   const { openSafetySheet } = useSafetySheet();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const statusMeta = useMemo(() => buildStatusMeta(theme), [theme]);
-  const params = useLocalSearchParams<{ rideId?: string }>();
+  const params = useLocalSearchParams<{
+    rideId?: string;
+    stripe_session_id?: string;
+    stripe_cancelled?: string;
+  }>();
   const identity = useIdentity();
+  const verifiedStripeRef = useRef<string>('');
 
   const [resolvedRideId, setResolvedRideId] = useState<string>(params.rideId ?? '');
   const [ride, setRide] = useState<RideWithPin | null>(null);
@@ -223,6 +229,39 @@ export default function TripLiveScreen() {
       unsubPin();
     };
   }, [resolvedRideId]);
+
+  useEffect(() => {
+    if (!ride || !identity.uid || !params.stripe_session_id) return;
+    const sessionId = params.stripe_session_id.trim();
+    if (!sessionId || verifiedStripeRef.current === sessionId) return;
+    if (ride.paymentStatus === 'PAID') {
+      verifiedStripeRef.current = sessionId;
+      return;
+    }
+    verifiedStripeRef.current = sessionId;
+    let active = true;
+    setRazorpayProcessing(true);
+    setError('');
+    void verifyStripeTestSession({ rideId: ride.rideId, sessionId })
+      .then(async (verified) => {
+        if (!active) return;
+        await selectRidePayment(ride.rideId, identity.uid, 'UPI');
+        if (!active) return;
+        setDemoPaymentRef(`Stripe ${verified.paymentIntentId}`);
+        setDemoPaidChannel('CARD');
+        hapticSuccess();
+      })
+      .catch((verifyErr: unknown) => {
+        if (!active) return;
+        setError(verifyErr instanceof Error ? verifyErr.message : 'Stripe verification failed.');
+      })
+      .finally(() => {
+        if (active) setRazorpayProcessing(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [identity.uid, params.stripe_session_id, ride]);
 
   useEffect(() => {
     if (!resolvedRideId) return;
@@ -422,6 +461,20 @@ export default function TripLiveScreen() {
       }
 
       const totalInr = receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 180;
+      if (razorpayMethod === 'CARD') {
+        setUpiStageLabel('Creating Stripe Test Checkout session...');
+        const stripeLaunch = await startStripeTestCheckout({
+          rideId: ride.rideId,
+          amountInr: totalInr,
+          routeSummary: `${ride.pickup} -> ${ride.dropoff}`
+        });
+        if (stripeLaunch.status === 'redirect' && typeof window !== 'undefined') {
+          setUpiStageLabel('Redirecting to Stripe Test Checkout...');
+          window.location.assign(stripeLaunch.checkoutUrl);
+          return;
+        }
+      }
+
       const settlement = await runUpiSandboxFetchSettlement({
         rideId: ride.rideId,
         amountInr: totalInr,
@@ -1350,8 +1403,8 @@ export default function TripLiveScreen() {
                 },
                 {
                   id: 'CARD',
-                  title: 'Debit / Credit Card (Test Visa •••• 4242)',
-                  sub: 'Simulated 3DS sandbox authorization',
+                  title: 'Stripe Test Checkout / Card (•••• 4242)',
+                  sub: 'Hosted Stripe Test Checkout when sk_test is set · sandbox otherwise',
                   Icon: CreditCard
                 },
                 {
@@ -1463,12 +1516,14 @@ export default function TripLiveScreen() {
           >
             <Text style={styles.rzpPayBtnText}>
               {razorpayProcessing
-                ? 'Processing UPI Request...'
+                ? razorpayMethod === 'CARD'
+                  ? 'Connecting Stripe Test Checkout...'
+                  : 'Processing UPI Request...'
                 : razorpayMethod === 'CASH'
                   ? 'Confirm Cash Settlement'
                   : razorpayMethod === 'UPI'
                     ? `Pay ₹${(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)} via ${upiApp === 'GPAY' ? 'GPay' : upiApp === 'PHONEPE' ? 'PhonePe' : upiApp === 'PAYTM' ? 'Paytm' : 'BHIM'}`
-                    : `Simulate Pay ₹${(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)}`}
+                    : `Continue with Stripe / Card · ₹${(receiptBreakdown?.totalInr ?? receiptQuote?.amount ?? 0).toFixed(2)}`}
             </Text>
           </SpringPressable>
         </View>
